@@ -524,6 +524,7 @@ class BotService : AccessibilityService() {
         var g = geomOrGuess(prefs)            // grade salva ou estimada; só reajusta antes da batalha, se não conseguir ler
         var lastFitTry = 0L
         var emptyMovesOff = false        // se soltar em casa vazia não funcionar no jogo, desliga
+        var prevCls: IntArray? = null    // o que havia em cada casa no print anterior
         var cloudOffUntil = 0L; var cloudFails = 0                  // nuvem: pausa curta só se várias seguidas falharem
         var prevSolver: IntArray? = null                             // espécie de cada casa no print anterior
         var hidden = IntArray(36) { -1 }                             // palpite do que está embaixo de cada nuvem
@@ -697,7 +698,7 @@ class BotService : AccessibilityService() {
                     if (c >= 0) view.species[i] = 1000 + c       // incerta: fica com o grupo antigo (não é jogada)
                 }
             }
-            val emptyCells = if (emptyMovesOff) null else view.isEmpty
+            val emptyCells = if (emptyMovesOff) null else view.isEmpty.copyOf()
 
             // 2) ainda não sabe quais Pokémon são desta batalha: aprende com um tabuleiro claro e parado
             if (known.isEmpty()) {
@@ -937,6 +938,22 @@ class BotService : AccessibilityService() {
             prevSolver = IntArray(total) { if (dkind[it] == 3) -1 else solverSpecies[it] }
             val guessedCells = if (exploreCells == null) null else BooleanArray(total) { dkind[it] == 3 && hidden[it] >= 0 }
             if (guessedCells != null) for (i in 0 until total) if (guessedCells[i]) { solverSpecies[i] = hidden[i]; blocked[i] = false }
+            // MODO TEMPO: só joga com casas que estão IGUAIS em dois prints seguidos. Peça caindo, sumindo
+            // ou coberta por efeito num print só não entra na conta — era a maior fonte de arrasto errado.
+            // (Casas paradas em outras partes do tabuleiro continuam sendo jogadas na hora.)
+            run {
+                val clsNow = IntArray(total) { if (view.isEmpty[it]) -9 else if (view.species[it] in 1000 until 2000) view.species[it] else -1 }
+                val pc = prevCls
+                prevCls = clsNow
+                if (stageMode != 2 && pc != null && pc.size == total) {
+                    for (i in 0 until total) {
+                        if (dkind[i] == 3 || clsNow[i] == pc[i]) continue
+                        blocked[i] = true
+                        if (solverSpecies[i] >= 0) solverSpecies[i] = -(i + 1)
+                        emptyCells?.set(i, false)
+                    }
+                }
+            }
             val roles = reader.rolesFor(view, feats, team, thr * 1.3f)
             var value: SpeciesValue? = null
             var dexTxt = ""
