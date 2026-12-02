@@ -101,6 +101,12 @@ class MainActivity : Activity() {
             isChecked = prefs.fastCapture
         }
         col.addView(fast)
+        val hideOut = CheckBox(this).apply {
+            text = "Esconder o painel fora do Pokémon Shuffle (ele volta sozinho quando você abre o jogo)"
+            isChecked = prefs.hideOutside
+            setOnCheckedChangeListener { _, c -> prefs.hideOutside = c; if (!c) BotService.instance?.showPanel(true) }
+        }
+        col.addView(hideOut)
 
         col.addView(Button(this).apply {
             text = "Salvar ajustes"
@@ -167,6 +173,7 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        BotService.instance?.showPanel(true)
         // ao abrir o app, já avisa no botão se saiu versão nova
         Thread {
             val latest = Updater.latestBuild() ?: return@Thread

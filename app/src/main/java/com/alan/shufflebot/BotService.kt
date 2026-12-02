@@ -95,8 +95,23 @@ class BotService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event?.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
         val pkg = event.packageName?.toString() ?: return
-        if (pkg == packageName) return  // o nosso próprio painel não conta
+        if (pkg == packageName) { showPanel(true); return }  // abriu o app do bot: painel sempre aparece
         foregroundPkg = pkg
+        // Fora do Pokémon Shuffle o painel some sozinho (não precisa mais fechar o app para tirá-lo da tela)
+        val prefs = Prefs(this)
+        val game = prefs.gamePkg
+        if (!prefs.hideOutside || game.isEmpty()) return
+        if (pkg == game) showPanel(true)
+        else if (!running && !isSystemWindow(pkg)) showPanel(false)
+    }
+
+    private fun isSystemWindow(p: String) = p == "com.android.systemui" || p == "android" || p.contains("permissioncontroller") ||
+        p.contains("packageinstaller") || p.contains("inputmethod") || p.startsWith("com.miui.securitycenter")
+
+    fun showPanel(show: Boolean) = main.post {
+        val v = panel ?: return@post
+        val want = if (show) View.VISIBLE else View.GONE
+        if (v.visibility != want) { v.visibility = want; if (show) clampPanel() }
     }
 
     override fun onInterrupt() { stopBot() }
@@ -764,6 +779,7 @@ class BotService : AccessibilityService() {
                     if (learned.isEmpty() && useDex) learner.lastReason = "$dexReason / ${learner.lastReason}"
                 }
                 for (l in learned) knownEntry.add(if (useDex) Dex.identify(l) else null)
+                if (known.isNotEmpty() && !isSystemPkg(foregroundPkg)) foregroundPkg?.let { if (prefs.gamePkg != it) prefs.gamePkg = it }
                 if (known.isNotEmpty() && blog == null) blog = BattleLog(appVersion(), android.os.Build.MODEL ?: "?", bmp.width, bmp.height).also {
                     it.holdMs = maxOf(maxOf(prefs.holdMs, 30) - 5 * prefs.gestStep, 20); it.moveMs = maxOf(maxOf(prefs.moveMs, 80) - 10 * prefs.gestStep, 70)
                     it.team = knownEntry.mapNotNull { e -> e?.name }; it.fastCapture = CaptureService.instance != null

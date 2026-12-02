@@ -60,6 +60,13 @@ class Prefs(ctx: Context) {
     var gestLocked: Boolean
         get() = sp.getBoolean("gestLocked", false)
         set(v) = sp.edit().putBoolean("gestLocked", v).apply()
+    /** Pacote do jogo (aprendido quando uma batalha é reconhecida) e se o painel some fora dele. */
+    var gamePkg: String
+        get() = sp.getString("gamePkg", "") ?: ""
+        set(v) = sp.edit().putString("gamePkg", v).apply()
+    var hideOutside: Boolean
+        get() = sp.getBoolean("hideOutside", true)
+        set(v) = sp.edit().putBoolean("hideOutside", v).apply()
     var panelX: Int
         get() = sp.getInt("px", 20)
         set(v) = sp.edit().putInt("px", v).apply()
