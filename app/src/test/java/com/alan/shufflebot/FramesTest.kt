@@ -243,6 +243,34 @@ class FramesTest {
         }
     }
 
+    @Test fun classificacao_latios() {
+        Dex.loadFrom(File("src/main/assets/dex.json").readText(), File("src/main/assets/sprites.bin").readBytes())
+        val r = BoardReader(); val l = BattleLearner(r)
+        for (n in listOf("v26_110", "v26_114", "v26_118", "v26_122", "v26_126", "v26_130")) {
+            if (l.known.isNotEmpty()) break
+            val img = load("$n.png"); val g = BoardGeom.guess(img.width, img.height)
+            val f = r.features(img, g)!!; val v = r.analyze(f, 15f, r.frozenByBorder(img, g))
+            l.tryLearnDex(v, f); println("[lat] aprender $n: ${l.lastReason}")
+        }
+        val ents = l.known.map { Dex.identify(it) }
+        println("[lat] time: ${ents.map { it?.name }}")
+        val groups = IntArray(l.known.size) { k -> val n = ents[k]?.baseName; if (n == null) k else (0..k).first { ents[it]?.baseName == n } }
+        for (n in listOf("v26_200", "v26_210", "v26_220", "v26_240", "v26_260")) {
+            val img = load("$n.png"); val g = BoardGeom.guess(img.width, img.height)
+            val f = r.features(img, g)!!; val v = r.analyze(f, 15f, r.frozenByBorder(img, g))
+            val sb = StringBuilder()
+            var nOld = 0; var nNew = 0
+            for (row in 0 until 6) { sb.append("      ")
+                for (c in 0 until 6) { val i = row * 6 + c
+                    val k = if (v.isEmpty[i] || v.species[i] < 0) -2 else l.classify(f[i], groups)
+                    val old = v.movable[i] && l.isKnown(f[i])
+                    if (old) nOld++; if (k >= 0) nNew++
+                    sb.append(when (k) { -2 -> "  ."; -1 -> "  ?"; else -> "  " + (ents[k]?.name?.take(2) ?: "#$k") }) }
+                sb.append('\n') }
+            println("[lat] $n: antes=$nOld agora=$nNew\n$sb")
+        }
+    }
+
     @Test fun casasVazias_fase188() {
         Dex.loadFrom(File("src/main/assets/dex.json").readText(), File("src/main/assets/sprites.bin").readBytes())
         val r = BoardReader(); val l = BattleLearner(r)

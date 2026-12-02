@@ -52,6 +52,39 @@ class BattleLearner(private val reader: BoardReader, val knownThr: Float = 20f) 
         return poke
     }
 
+    /**
+     * Distância "aparada": compara bloco a bloco (8×8 blocos) e ignora os 30% de blocos mais diferentes.
+     * Efeitos que cobrem PARTE da casa (faixas de luz, números de dano, brilho do Mega) não estragam a leitura.
+     */
+    fun trimmedDist(a: FloatArray, b: FloatArray): Float {
+        val nb = minOf(a.size, b.size) / 3
+        if (nb == 0) return Float.MAX_VALUE
+        val d = FloatArray(nb)
+        for (k in 0 until nb) { val o = k * 3
+            d[k] = kotlin.math.abs(a[o] - b[o]) + kotlin.math.abs(a[o + 1] - b[o + 1]) + kotlin.math.abs(a[o + 2] - b[o + 2]) }
+        d.sort()
+        val keep = (nb * 7) / 10
+        var s = 0f
+        for (k in 0 until keep) s += d[k]
+        return s / (keep * 3)
+    }
+
+    /**
+     * Qual Pokémon do time está nesta casa? [groups] = para cada aparência conhecida, o número do grupo
+     * (aparências do mesmo Pokémon têm o mesmo grupo). Só responde se o melhor for claramente melhor que
+     * o segundo de OUTRO grupo; na dúvida devolve -1 (a casa fica de fora em vez de virar jogada errada).
+     */
+    fun classify(f: FloatArray, groups: IntArray, thr: Float = knownThr, margin: Float = 5f): Int {
+        var b1 = Float.MAX_VALUE; var g1 = -1; var b2 = Float.MAX_VALUE
+        for (k in known.indices) {
+            val d = trimmedDist(known[k], f)
+            val gk = groups.getOrElse(k) { k }
+            if (d < b1) { if (gk != g1) b2 = b1; b1 = d; g1 = gk }
+            else if (gk != g1 && d < b2) b2 = d
+        }
+        return if (g1 >= 0 && b1 < thr && b2 - b1 > margin) g1 else -1
+    }
+
     fun isKnown(f: FloatArray) = known.any { reader.dist(it, f) < knownThr }
 
     /** Aparência média das espécies (livres) que têm pelo menos [minCells] casas (livres + congeladas). */

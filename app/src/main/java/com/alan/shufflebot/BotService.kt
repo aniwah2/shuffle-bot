@@ -683,6 +683,20 @@ class BotService : AccessibilityService() {
             unstable = 0
 
             val view = reader.analyze(feats, thr, border)
+            // Na batalha: cada casa é comparada direto com os Pokémon do time (distância aparada, com margem).
+            // Antes o agrupamento por cor se desfazia com as faixas de luz e números de dano (até 29 "tipos")
+            // e Pokémon parecidos (Altaria × Latios) viravam jogadas erradas.
+            if (known.isNotEmpty()) {
+                val groups = IntArray(known.size) { k ->
+                    val n = knownEntry.getOrNull(k)?.let { if (it.isMega) it.baseName + "*" else it.baseName }
+                    if (n == null) k else (0..k).first { j -> knownEntry.getOrNull(j)?.let { e -> if (e.isMega) e.baseName + "*" else e.baseName } == n }
+                }
+                for (i in 0 until total) {
+                    if (view.isEmpty[i] || view.species[i] < 0) continue
+                    val c = learner.classify(feats[i], groups)
+                    if (c >= 0) view.species[i] = 1000 + c       // incerta: fica com o grupo antigo (não é jogada)
+                }
+            }
             val emptyCells = if (emptyMovesOff) null else view.isEmpty
 
             // 2) ainda não sabe quais Pokémon são desta batalha: aprende com um tabuleiro claro e parado
@@ -756,9 +770,7 @@ class BotService : AccessibilityService() {
             val spName = HashMap<Int, String>()
             if (useDex) for ((sp, look) in reader.speciesLook(view, feats)) Dex.identify(look)?.let { spName[sp] = it.baseName }
             val teamNames = knownEntry.mapNotNull { it?.baseName }.toHashSet()
-            val knownFree = BooleanArray(total) {
-                view.movable[it] && (isKnown(feats[it]) || (spName[view.species[it]]?.let { n -> n in teamNames } == true))
-            }
+            val knownFree = BooleanArray(total) { view.movable[it] && view.species[it] in 1000 until 2000 }
             val knownSpecies = (0 until total).filter { knownFree[it] }.map { view.species[it] }.toHashSet()
             val knownFreeCount = knownFree.count { it }
             val recognized = (0 until total).count { knownFree[it] || (view.frozen[it] && (view.species[it] in knownSpecies || border?.get(it) == true)) }
