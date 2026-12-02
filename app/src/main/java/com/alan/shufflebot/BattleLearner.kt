@@ -90,9 +90,9 @@ class BattleLearner(private val reader: BoardReader, val knownThr: Float = 20f) 
      * batem direto com o ícone (ficam esbranquiçadas): herdam o Pokémon das casas livres do mesmo grupo
      * que a leitura do tabuleiro já tinha juntado. Sem isso, combinações que usam peça congelada somem.
      */
-    fun relabel(view: BoardView, feats: Array<FloatArray>, groups: IntArray) {
+    fun relabel(view: BoardView, feats: Array<FloatArray>, groups: IntArray, thr: Float = knownThr, margin: Float = 5f) {
         val n = view.species.size
-        val cls = IntArray(n) { if (view.isEmpty[it] || view.species[it] < 0) -1 else classify(feats[it], groups) }
+        val cls = IntArray(n) { if (view.isEmpty[it] || view.species[it] < 0) -1 else classify(feats[it], groups, thr, margin) }
         val votes = HashMap<Int, HashMap<Int, Int>>()
         for (i in 0 until n) if (cls[i] >= 0 && !view.frozen[i]) {
             val m = votes.getOrPut(view.species[i]) { HashMap() }; m[cls[i]] = (m[cls[i]] ?: 0) + 1

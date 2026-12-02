@@ -34,6 +34,11 @@ class BattleLog(private val build: String, private val device: String, private v
     private val samples = JSONArray()
     private val idx = IdentityHashMap<Any, Int>()
     private var lastMoveAt = 0L
+    private var firstOk = false
+    var lateOk = 0; private set          // depois da primeira jogada aceita (a abertura da batalha não conta)
+    var lateRej = 0; private set
+    private var rejSamples = 0; private var semSamples = 0
+    private var semBoard = ""; private var semSince = 0L; private var semEvent: JSONObject? = null; private var semStallSampled = false
 
     private fun t() = System.currentTimeMillis() - start
 
@@ -69,17 +74,31 @@ class BattleLog(private val build: String, private val device: String, private v
         val e = events.optJSONObject(i) ?: return
         e.put("ok", ok)
         val k = kinds.getOrPut(e.optString("kind", "normal")) { IntArray(2) }
-        if (ok) { accepted++; k[0]++ } else { rejected++; k[1]++ }
-        if (!ok && samples.length() < 6 && before != null) {
+        if (ok) { accepted++; k[0]++; firstOk = true; lateOk++ } else { rejected++; k[1]++; if (firstOk) lateRej++ }
+        if (!ok && firstOk && rejSamples < 3 && before != null) {
+            rejSamples++
             samples.put(JSONObject().put("t", e.optLong("t")).put("k", "recusada").put("ev", i)
                 .put("antes", pack(before)).put("depois", after?.let { pack(it) }))
         }
     }
 
-    @Synchronized fun noMove(board: String, feats: Array<FloatArray>, jpgB64: String?) {
-        events.put(JSONObject().put("t", t()).put("k", "sem").put("b", board))
-        if (samples.length() < 6) samples.put(JSONObject().put("t", t()).put("k", "sem_jogada").put("b", board)
-            .put("antes", pack(feats)).put("jpg", jpgB64))
+    /**
+     * Sem jogada. Prints seguidos com o MESMO tabuleiro viram um evento só (com a duração). Guarda foto do
+     * primeiro e, principalmente, de cada travada longa (mesmo tabuleiro parado por mais de 1,5 s).
+     */
+    @Synchronized fun noMove(board: String, feats: Array<FloatArray>, jpg: () -> String?) {
+        val now = t()
+        if (board == semBoard && semEvent != null && now - (semEvent!!.optLong("ate", semSince)) < 1200) {
+            semEvent!!.put("ate", now).put("n", semEvent!!.optInt("n", 1) + 1)
+            if (!semStallSampled && now - semSince > 1500 && semSamples < 4) {
+                semStallSampled = true; semSamples++
+                samples.put(JSONObject().put("t", now).put("k", "travado").put("desde", semSince).put("b", board).put("antes", pack(feats)).put("jpg", jpg()))
+            }
+            return
+        }
+        semBoard = board; semSince = now; semStallSampled = false
+        semEvent = JSONObject().put("t", now).put("k", "sem").put("b", board).also { events.put(it) }
+        if (semSamples < 1) { semSamples++; samples.put(JSONObject().put("t", now).put("k", "sem_jogada").put("b", board).put("antes", pack(feats)).put("jpg", jpg())) }
     }
 
     private fun pack(f: Array<FloatArray>): String {

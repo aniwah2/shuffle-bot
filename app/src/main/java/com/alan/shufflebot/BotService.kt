@@ -211,8 +211,16 @@ class BotService : AccessibilityService() {
         val b = blog ?: return ""
         blog = null
         if (b.drags == 0) return ""
-        val sum = b.summary()
+        var sum = b.summary()
         val prefs = Prefs(this)
+        // Ajuste do arrasto pelos números da batalha: se o jogo aceitou 92%+ das jogadas, o próximo arrasto
+        // fica um degrau mais curto (mais rápido). Se cair abaixo de 85%, volta um degrau e para de encurtar.
+        val judged = b.lateOk + b.lateRej
+        if (judged >= 40) {
+            val acc = b.lateOk.toFloat() / judged
+            if (acc < 0.85f && prefs.gestStep > 0) { prefs.gestStep = prefs.gestStep - 1; prefs.gestLocked = true; sum += "\n⚙ arrasto voltou um degrau (limite deste celular)" }
+            else if (acc >= 0.92f && !prefs.gestLocked && prefs.gestStep < 5) { prefs.gestStep = prefs.gestStep + 1; sum += "\n⚙ arrasto mais curto na próxima (${b.holdMs - 5}+${b.moveMs - 10} ms)" }
+        }
         Thread {
             runCatching {
                 java.io.File(logDir(), b.fileName()).writeText(b.toJson(result).toString())
@@ -588,6 +596,7 @@ class BotService : AccessibilityService() {
         fun isKnown(f: FloatArray) = learner.isKnown(f)
         var groupsNow = IntArray(0)              // grupo (Pokémon) de cada aparência conhecida
         var firstAccepted = false                // o jogo já aceitou alguma jogada nesta batalha?
+        var noMoveSince = 0L; var lenient = false
         /**
          * Algo novo no tabuleiro pode entrar no time? Só se for (a) o Mega de alguém do time, com a forma
          * normal dele fora do tabuleiro (quando evolui, todos os ícones trocam), ou (b) um Pokémon que a Dex
@@ -739,7 +748,9 @@ class BotService : AccessibilityService() {
                     if (n == null) k else (0..k).first { j -> knownEntry.getOrNull(j)?.let { e -> if (e.isMega) e.baseName + "*" else e.baseName } == n }
                 }
                 groupsNow = groups
-                learner.relabel(view, feats, groups)
+                // travado sem jogada há mais de 0,6 s: lê com mais tolerância (peças atrás de efeito/barreira)
+                lenient = noMoveSince > 0 && now - noMoveSince > 600
+                if (lenient) learner.relabel(view, feats, groups, 30f, 2f) else learner.relabel(view, feats, groups)
             }
             val emptyCells = if (emptyMovesOff) null else view.isEmpty.copyOf()
 
@@ -754,7 +765,7 @@ class BotService : AccessibilityService() {
                 }
                 for (l in learned) knownEntry.add(if (useDex) Dex.identify(l) else null)
                 if (known.isNotEmpty() && blog == null) blog = BattleLog(appVersion(), android.os.Build.MODEL ?: "?", bmp.width, bmp.height).also {
-                    it.holdMs = maxOf(prefs.holdMs, 30) + extraHold; it.moveMs = maxOf(prefs.moveMs, 80) + extraMove
+                    it.holdMs = maxOf(maxOf(prefs.holdMs, 30) - 5 * prefs.gestStep, 20); it.moveMs = maxOf(maxOf(prefs.moveMs, 80) - 10 * prefs.gestStep, 70)
                     it.team = knownEntry.mapNotNull { e -> e?.name }; it.fastCapture = CaptureService.instance != null
                 }
                 if (known.isEmpty()) {
@@ -1111,12 +1122,13 @@ class BotService : AccessibilityService() {
             }
             if (mv == null && pending.isNotEmpty()) { Thread.sleep(5); continue }   // esperando a reação das jogadas feitas
             if (mv == null) {
-                blog?.noMove(boardStr(), feats, runCatching {
+                if (noMoveSince == 0L) noMoveSince = now
+                blog?.noMove(boardStr(), feats) { runCatching {
                     val crop = regionBitmap(bmp, g.left.coerceAtLeast(0), g.top.coerceAtLeast(0), g.size.coerceAtMost(bmp.width - g.left), g.size.coerceAtMost(bmp.height - g.top))
                     val small = Bitmap.createScaledBitmap(crop, 240, 240, true); crop.recycle()
                     val bos = java.io.ByteArrayOutputStream(); small.compress(Bitmap.CompressFormat.JPEG, 55, bos); small.recycle()
                     android.util.Base64.encodeToString(bos.toByteArray(), android.util.Base64.NO_WRAP)
-                }.getOrNull())
+                }.getOrNull() }
                 status("Sem jogada ($types tipos)")
                 failed.clear(); cellFails.fill(0)
                 continue
@@ -1142,7 +1154,8 @@ class BotService : AccessibilityService() {
             lastMove = mv
             val isSpec = mv === specMove
             specMove = null
-            blog?.drag(mv, mv.from, mv.to, mv.score, if (isSpec) "aposta" else if (mv.explore) "nuvem" else if (mv.toEmpty) "vazia" else "normal", boardStr())
+            blog?.drag(mv, mv.from, mv.to, mv.score, if (isSpec) "aposta" else if (mv.explore) "nuvem" else if (mv.toEmpty) "vazia" else if (lenient) "frouxa" else "normal", boardStr())
+            noMoveSince = 0L
             drag(g.center(mv.from), g.center(mv.to), prefs)
             moveDoneAt = System.currentTimeMillis()
             if (stageMode == 2) {
@@ -1507,8 +1520,8 @@ class BotService : AccessibilityService() {
 
     private fun drag(a: PointF, b: PointF, prefs: Prefs) {
         // mínimos que o jogo aceitou nos testes; o bot aumenta sozinho se os arrastos não pegarem
-        val hold = (maxOf(prefs.holdMs, 30) + extraHold).toLong()
-        val move = (maxOf(prefs.moveMs, 80) + extraMove).toLong()
+        val hold = (maxOf(maxOf(prefs.holdMs, 30) - 5 * prefs.gestStep, 20) + extraHold).toLong()
+        val move = (maxOf(maxOf(prefs.moveMs, 80) - 10 * prefs.gestStep, 70) + extraMove).toLong()
         gestureBusyUntil = System.currentTimeMillis() + hold * 2 + move + 400
         if (hold <= 0) {
             dispatchSync(GestureDescription.StrokeDescription(line(a, b), 0, move), move)

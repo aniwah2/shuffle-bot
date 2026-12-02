@@ -53,6 +53,13 @@ class Prefs(ctx: Context) {
     var dataToken: String
         get() = sp.getString("dataToken", "") ?: ""
         set(v) = sp.edit().putString("dataToken", v).apply()
+    /** Ajuste automático do arrasto: quantos degraus mais curto que o configurado, e se já achou o limite. */
+    var gestStep: Int
+        get() = sp.getInt("gestStep", 0)
+        set(v) = sp.edit().putInt("gestStep", v).apply()
+    var gestLocked: Boolean
+        get() = sp.getBoolean("gestLocked", false)
+        set(v) = sp.edit().putBoolean("gestLocked", v).apply()
     var panelX: Int
         get() = sp.getInt("px", 20)
         set(v) = sp.edit().putInt("px", v).apply()
