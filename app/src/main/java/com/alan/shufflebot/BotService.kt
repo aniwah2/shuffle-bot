@@ -692,11 +692,7 @@ class BotService : AccessibilityService() {
                     val n = knownEntry.getOrNull(k)?.let { if (it.isMega) it.baseName + "*" else it.baseName }
                     if (n == null) k else (0..k).first { j -> knownEntry.getOrNull(j)?.let { e -> if (e.isMega) e.baseName + "*" else e.baseName } == n }
                 }
-                for (i in 0 until total) {
-                    if (view.isEmpty[i] || view.species[i] < 0) continue
-                    val c = learner.classify(feats[i], groups)
-                    if (c >= 0) view.species[i] = 1000 + c       // incerta: fica com o grupo antigo (não é jogada)
-                }
+                learner.relabel(view, feats, groups)
             }
             val emptyCells = if (emptyMovesOff) null else view.isEmpty.copyOf()
 

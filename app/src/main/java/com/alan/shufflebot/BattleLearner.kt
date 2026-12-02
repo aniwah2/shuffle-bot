@@ -85,6 +85,28 @@ class BattleLearner(private val reader: BoardReader, val knownThr: Float = 20f) 
         return if (g1 >= 0 && b1 < thr && b2 - b1 > margin) g1 else -1
     }
 
+    /**
+     * Troca a espécie de cada casa pelo Pokémon do time (1000 + grupo). Casas CONGELADAS/com barreira não
+     * batem direto com o ícone (ficam esbranquiçadas): herdam o Pokémon das casas livres do mesmo grupo
+     * que a leitura do tabuleiro já tinha juntado. Sem isso, combinações que usam peça congelada somem.
+     */
+    fun relabel(view: BoardView, feats: Array<FloatArray>, groups: IntArray) {
+        val n = view.species.size
+        val cls = IntArray(n) { if (view.isEmpty[it] || view.species[it] < 0) -1 else classify(feats[it], groups) }
+        val votes = HashMap<Int, HashMap<Int, Int>>()
+        for (i in 0 until n) if (cls[i] >= 0 && !view.frozen[i]) {
+            val m = votes.getOrPut(view.species[i]) { HashMap() }; m[cls[i]] = (m[cls[i]] ?: 0) + 1
+        }
+        val old = view.species.copyOf()
+        for (i in 0 until n) {
+            if (cls[i] >= 0) { view.species[i] = 1000 + cls[i]; continue }
+            if (!view.frozen[i] || old[i] < 0) continue
+            val m = votes[old[i]] ?: continue
+            val best = m.maxByOrNull { it.value } ?: continue
+            if (best.value * 3 >= m.values.sum() * 2) view.species[i] = 1000 + best.key
+        }
+    }
+
     fun isKnown(f: FloatArray) = known.any { reader.dist(it, f) < knownThr }
 
     /** Aparência média das espécies (livres) que têm pelo menos [minCells] casas (livres + congeladas). */

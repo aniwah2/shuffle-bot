@@ -243,6 +243,30 @@ class FramesTest {
         }
     }
 
+    @Test fun congelados_latios41() {
+        Dex.loadFrom(File("src/main/assets/dex.json").readText(), File("src/main/assets/sprites.bin").readBytes())
+        val r = BoardReader(); val l = BattleLearner(r)
+        for (n in listOf("v27_050", "v27_060", "v27_050")) {
+            val img = load("$n.png"); val g = BoardGeom.guess(img.width, img.height)
+            val f = r.features(img, g)!!; val v = r.analyze(f, 15f, r.frozenByBorder(img, g))
+            if (l.known.isEmpty()) l.tryLearnDex(v, f)
+        }
+        val ents = l.known.map { Dex.identify(it) }
+        val groups = IntArray(l.known.size) { k -> val n = ents[k]?.baseName; if (n == null) k else (0..k).first { ents[it]?.baseName == n } }
+        val img = load("v27_060.png"); val g = BoardGeom.guess(img.width, img.height)
+        val f = r.features(img, g)!!; val v = r.analyze(f, 15f, r.frozenByBorder(img, g))
+        l.relabel(v, f, groups)
+        val kf = BooleanArray(36) { v.movable[it] && v.species[it] in 1000 until 2000 }
+        val ks = (0 until 36).filter { kf[it] }.map { v.species[it] }.toHashSet()
+        val sp = IntArray(36) { if (kf[it] || (v.frozen[it] && v.species[it] in ks)) v.species[it] else -(it + 1) }
+        val sb = StringBuilder()
+        for (row in 0 until 6) { sb.append("      "); for (c in 0 until 6) { val i = row * 6 + c
+            sb.append(if (sp[i] >= 1000) "  " + (ents[sp[i] - 1000]?.name?.take(2) ?: "#") + (if (v.frozen[i]) "*" else " ") else "  . ") }; sb.append('\n') }
+        val m = Solver.best(sp, 6, emptySet(), BooleanArray(36) { !kf[it] }, v.frozen)
+        println("[cong] time=${ents.map { it?.name }} congeladas=${v.frozen.count { it }}\n$sb[cong] jogada: $m")
+        org.junit.Assert.assertNotNull("tem jogada usando peça congelada", m)
+    }
+
     @Test fun classificacao_latios() {
         Dex.loadFrom(File("src/main/assets/dex.json").readText(), File("src/main/assets/sprites.bin").readBytes())
         val r = BoardReader(); val l = BattleLearner(r)
