@@ -46,6 +46,13 @@ class Prefs(ctx: Context) {
         get() = sp.getBoolean("fastCap2", false)
         set(v) = sp.edit().putBoolean("fastCap2", v).apply()
 
+    /** Repositório privado (dono/nome) que recebe os registros das batalhas, e a chave de acesso a ele. */
+    var dataRepo: String
+        get() = sp.getString("dataRepo", "") ?: ""
+        set(v) = sp.edit().putString("dataRepo", v).apply()
+    var dataToken: String
+        get() = sp.getString("dataToken", "") ?: ""
+        set(v) = sp.edit().putString("dataToken", v).apply()
     var panelX: Int
         get() = sp.getInt("px", 20)
         set(v) = sp.edit().putInt("px", v).apply()

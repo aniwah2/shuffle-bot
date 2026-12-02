@@ -200,7 +200,30 @@ class BotService : AccessibilityService() {
         panel = root; panelParams = p; statusText = status; recBox = rec; startBtn = start; calibBtn = calib
     }
 
-    private fun status(msg: String) = main.post { statusText?.text = msg }
+    private fun status(msg: String) { blog?.state(msg); main.post { statusText?.text = msg } }
+
+    // ---------------------------------------------------------------- registro da batalha
+    @Volatile private var blog: BattleLog? = null
+    private fun logDir() = java.io.File(getExternalFilesDir(null) ?: filesDir, "logs").apply { mkdirs() }
+
+    /** Fecha o registro da batalha: grava o arquivo, tenta enviar e devolve o placar para o painel. */
+    private fun finishLog(result: String): String {
+        val b = blog ?: return ""
+        blog = null
+        if (b.drags == 0) return ""
+        val sum = b.summary()
+        val prefs = Prefs(this)
+        Thread {
+            runCatching {
+                java.io.File(logDir(), b.fileName()).writeText(b.toJson(result).toString())
+                if (prefs.dataRepo.isNotBlank() && prefs.dataToken.isNotBlank()) {
+                    val err = BattleLog.flush(logDir(), prefs.dataRepo, prefs.dataToken)
+                    main.post { statusText?.let { tv -> tv.text = tv.text.toString() + (if (err == null) "\n☁ dados enviados" else "\n☁ não enviou: $err (tenta de novo na próxima)") } }
+                }
+            }
+        }.start()
+        return "\n" + sum
+    }
 
     /** Onde o painel está na tela (para apagá-lo dos prints antes de ler texto). */
     @Volatile private var panelRect = android.graphics.Rect()
@@ -480,7 +503,8 @@ class BotService : AccessibilityService() {
         worker?.interrupt()
         worker = null
         main.post { startBtn?.text = "▶ Iniciar" }
-        status("Parado")
+        val sum = finishLog("parado pelo usuário")
+        main.post { statusText?.text = "Parado$sum" }
         recommendation(null)
     }
 
@@ -706,6 +730,9 @@ class BotService : AccessibilityService() {
                     if (learned.isEmpty() && useDex) learner.lastReason = "$dexReason / ${learner.lastReason}"
                 }
                 for (l in learned) knownEntry.add(if (useDex) Dex.identify(l) else null)
+                if (known.isNotEmpty() && blog == null) blog = BattleLog(appVersion(), android.os.Build.MODEL ?: "?", bmp.width, bmp.height).also {
+                    it.team = knownEntry.mapNotNull { e -> e?.name }; it.fastCapture = CaptureService.instance != null
+                }
                 if (known.isEmpty()) {
                     if (now - waitingSince > 300_000) { autoStop("⏹ Parado: 5 min sem ver uma batalha"); return }
                     // Tela de informação da fase (antes de apertar Start): lê o nome do inimigo e "Moves/Time"
@@ -859,6 +886,7 @@ class BotService : AccessibilityService() {
                         continue
                     }
                     it.remove()
+                    blog?.result(lm, moved, bm, feats)
                     val counts = !lm.explore && !lm.toEmpty && !pd.spec      // só jogadas certas medem o arrasto
                     if (counts) { recent.addLast(moved); if (recent.size > 6) recent.removeFirst() }
                     if (lm.explore) {
@@ -988,6 +1016,7 @@ class BotService : AccessibilityService() {
                 val lm = lastMove; val bm = beforeMove
                 val accepted = (movesLeft in 0 until movesAtDrag) ||
                     (lm != null && bm != null && reader.changedCells(bm, feats, 30f) >= 3)
+                if (lm != null) blog?.result(lm, accepted, bm, feats)
                 if (accepted) { realMoves++; failed.clear(); cellFails.fill(0) }
                 else if (lm != null) {
                     val ps = pendingSpec
@@ -996,6 +1025,19 @@ class BotService : AccessibilityService() {
                 pendingSpec = null
                 lastMove = null; beforeMove = null
             }
+            // Tabuleiro como o bot leu (para o registro): A–H = Pokémon do time, minúscula = congelado,
+            // _ vazio, # nuvem, 1 rocha, 2 bloco, 4 metal, ~ em movimento/incerta, ? desconhecido
+            fun boardStr() = String(CharArray(total) { i ->
+                val sp = view.species[i]
+                when {
+                    dkind[i] == 3 -> '#'
+                    dkind[i] == 1 -> '1'; dkind[i] == 2 -> '2'; dkind[i] == 4 -> '4'
+                    view.isEmpty[i] -> '_'
+                    sp in 1000 until 1026 -> if (view.frozen[i]) 'a' + (sp - 1000) else if (solverSpecies[i] < 0) '~' else 'A' + (sp - 1000)
+                    else -> '?'
+                }
+            })
+            blog?.let { it.frame(); it.mode = stageMode; it.opponent = opponentRef.get()?.name; it.team = knownEntry.mapNotNull { e -> e?.name } }
             fun bestMove() = if (stageMode == 2)
                 Solver.bestPlanned(solverSpecies, g.n, failed, blocked, view.frozen, roles, emptyCells, value,
                     if (useDex) dkind else null, exploreCells, guessedCells)
@@ -1039,6 +1081,12 @@ class BotService : AccessibilityService() {
             }
             if (mv == null && pending.isNotEmpty()) { Thread.sleep(5); continue }   // esperando a reação das jogadas feitas
             if (mv == null) {
+                blog?.noMove(boardStr(), feats, runCatching {
+                    val crop = regionBitmap(bmp, g.left.coerceAtLeast(0), g.top.coerceAtLeast(0), g.size.coerceAtMost(bmp.width - g.left), g.size.coerceAtMost(bmp.height - g.top))
+                    val small = Bitmap.createScaledBitmap(crop, 240, 240, true); crop.recycle()
+                    val bos = java.io.ByteArrayOutputStream(); small.compress(Bitmap.CompressFormat.JPEG, 55, bos); small.recycle()
+                    android.util.Base64.encodeToString(bos.toByteArray(), android.util.Base64.NO_WRAP)
+                }.getOrNull())
                 status("Sem jogada ($types tipos)")
                 failed.clear(); cellFails.fill(0)
                 continue
@@ -1064,6 +1112,7 @@ class BotService : AccessibilityService() {
             lastMove = mv
             val isSpec = mv === specMove
             specMove = null
+            blog?.drag(mv, mv.from, mv.to, mv.score, if (isSpec) "aposta" else if (mv.explore) "nuvem" else if (mv.toEmpty) "vazia" else "normal", boardStr())
             drag(g.center(mv.from), g.center(mv.to), prefs)
             moveDoneAt = System.currentTimeMillis()
             if (stageMode == 2) {
@@ -1088,6 +1137,7 @@ class BotService : AccessibilityService() {
                     if (m2.explore || m2.toEmpty) break
                     moves++; extraMoves++
                     status("Jogando$modeTxt$dexTxt • $types tipos$extra$teamTxt • jogada ${realMoves + 1} (+${extraMoves} no mesmo print)")
+                    blog?.drag(m2, m2.from, m2.to, m2.score, "mesmo_print", "")
                     drag(g.center(m2.from), g.center(m2.to), prefs)
                     moveDoneAt = System.currentTimeMillis()
                     pending.add(Pend(m2, feats, moveDoneAt, 0, false, -1, -1))
@@ -1249,10 +1299,11 @@ class BotService : AccessibilityService() {
     private fun autoStop(msg: String) {
         running = false
         recommendation(null)
+        val sum = finishLog(msg)
         main.post {
             worker = null
             startBtn?.text = "▶ Iniciar"
-            statusText?.text = msg
+            statusText?.text = msg + sum
         }
     }
 

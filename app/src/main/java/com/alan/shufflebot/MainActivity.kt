@@ -98,6 +98,30 @@ class MainActivity : Activity() {
             }
         })
 
+        // ---- registro das batalhas (envio automático)
+        col.addView(TextView(this).apply {
+            text = "\nDados das batalhas\nO bot grava um resumo de cada batalha (jogadas, acertos, tempos) e mostra o placar no painel. " +
+                "Para enviar sozinho, preencha o repositório privado e a chave de acesso dele."
+        })
+        val repoField = EditText(this).apply { hint = "repositório (ex.: aniwah2/shuffle-bot-data)"; setText(prefs.dataRepo); inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS }
+        val tokenField = EditText(this).apply { hint = "chave de acesso (github_pat_…)"; setText(prefs.dataToken); inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD }
+        col.addView(repoField); col.addView(tokenField)
+        col.addView(Button(this).apply {
+            text = "Salvar e testar o envio"
+            setOnClickListener {
+                prefs.dataRepo = repoField.text.toString().trim().removePrefix("https://github.com/").trim('/')
+                prefs.dataToken = tokenField.text.toString().trim()
+                val repo = prefs.dataRepo; val tk = prefs.dataToken
+                if (repo.isBlank() || tk.isBlank()) { Toast.makeText(this@MainActivity, "Preencha o repositório e a chave", Toast.LENGTH_SHORT).show(); return@setOnClickListener }
+                Toast.makeText(this@MainActivity, "Testando…", Toast.LENGTH_SHORT).show()
+                Thread {
+                    val name = "teste/" + System.currentTimeMillis() + ".txt"
+                    val err = BattleLog.upload(repo, tk, name, ("teste do Shuffle Bot em " + android.os.Build.MODEL).toByteArray())
+                    runOnUiThread { Toast.makeText(this@MainActivity, if (err == null) "✅ Envio funcionando!" else "❌ Não enviou: $err", Toast.LENGTH_LONG).show() }
+                }.start()
+            }
+        })
+
         col.addView(Button(this).apply {
             text = "Trazer o painel do bot de volta para a tela"
             setOnClickListener {
