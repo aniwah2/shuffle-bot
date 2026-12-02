@@ -17,6 +17,7 @@ import android.widget.Toast
 class MainActivity : Activity() {
 
     private lateinit var serviceState: TextView
+    private var updateBtn: Button? = null
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
@@ -35,6 +36,24 @@ class MainActivity : Activity() {
         val ver = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull() ?: "?"
         col.addView(text("Shuffle Bot", 24f, Color.BLACK))
         col.addView(text("Versão: $ver", 14f, Color.GRAY))
+        // ---- atualização pelo próprio app
+        val updBtn = Button(this).apply { text = "Procurar atualização" }
+        updateBtn = updBtn
+        updBtn.setOnClickListener {
+            updBtn.isEnabled = false; updBtn.text = "Conferindo…"
+            Thread {
+                val latest = Updater.latestBuild(); val cur = Updater.currentBuild(this)
+                if (latest == null) { runOnUiThread { updBtn.isEnabled = true; updBtn.text = "Sem conexão — tentar de novo" }; return@Thread }
+                if (latest <= cur) { runOnUiThread { updBtn.isEnabled = true; updBtn.text = "Você já está na última versão (build-$cur)" }; return@Thread }
+                runOnUiThread { updBtn.text = "Baixando a build-$latest…" }
+                val err = Updater.downloadAndInstall(this) { p -> runOnUiThread { updBtn.text = p } }
+                runOnUiThread {
+                    updBtn.isEnabled = true
+                    updBtn.text = if (err == null) "Confirme a instalação na janela do Android" else "Erro: $err — tentar de novo"
+                }
+            }.start()
+        }
+        col.addView(updBtn)
         serviceState = text("", 15f)
         col.addView(serviceState)
 
@@ -144,6 +163,14 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        // ao abrir o app, já avisa no botão se saiu versão nova
+        Thread {
+            val latest = Updater.latestBuild() ?: return@Thread
+            val cur = Updater.currentBuild(this)
+            runOnUiThread {
+                updateBtn?.let { b -> if (b.isEnabled) b.text = if (latest > cur) "⬆ Atualizar para a build-$latest (você está na build-$cur)" else "Você já está na última versão (build-$cur)" }
+            }
+        }.start()
         val on = BotService.instance != null
         serviceState.text = if (on) "✅ Serviço ativo — o painel flutuante está na tela"
                             else "⚠️ Serviço desligado — ative em Acessibilidade"
