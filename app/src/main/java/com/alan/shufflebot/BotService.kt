@@ -586,6 +586,28 @@ class BotService : AccessibilityService() {
         val known = learner.known
         val knownThr = learner.knownThr
         fun isKnown(f: FloatArray) = learner.isKnown(f)
+        var groupsNow = IntArray(0)              // grupo (Pokémon) de cada aparência conhecida
+        var firstAccepted = false                // o jogo já aceitou alguma jogada nesta batalha?
+        /**
+         * Algo novo no tabuleiro pode entrar no time? Só se for (a) o Mega de alguém do time, com a forma
+         * normal dele fora do tabuleiro (quando evolui, todos os ícones trocam), ou (b) um Pokémon que a Dex
+         * reconhece com certeza. Caixote, bloco e tabuleiro escurecido NÃO entram — os dados das batalhas
+         * mostraram que eles entravam como "Pokémon" e o bot tentava arrastar caixote.
+         */
+        fun admit(look: FloatArray, view: BoardView): DexEntry? {
+            if (learner.isDisrupt(look) || Dex.disruptionKind(look) != null) return null
+            for (t in knownEntry.filterNotNull().filter { !it.isMega }.distinctBy { it.baseName }) {
+                val m = Dex.megaOf(t) ?: continue
+                if (Dex.distTo(m, look) >= 42f) continue
+                val baseCells = (0 until view.species.size).count { i ->
+                    val sp = view.species[i]
+                    sp in 1000 until 2000 && knownEntry.getOrNull(sp - 1000)?.let { e -> !e.isMega && e.baseName == t.baseName } == true
+                }
+                if (baseCells == 0) return m
+            }
+            val e = Dex.identify(look) ?: return null
+            return if (e.isMega) null else e
+        }
         var adopt: List<FloatArray>? = null      // Pokémon novos no meio da batalha (ex.: Mega evoluiu)
         var adoptStreak = 0
         val waitingSince = System.currentTimeMillis()
@@ -716,6 +738,7 @@ class BotService : AccessibilityService() {
                     val n = knownEntry.getOrNull(k)?.let { if (it.isMega) it.baseName + "*" else it.baseName }
                     if (n == null) k else (0..k).first { j -> knownEntry.getOrNull(j)?.let { e -> if (e.isMega) e.baseName + "*" else e.baseName } == n }
                 }
+                groupsNow = groups
                 learner.relabel(view, feats, groups)
             }
             val emptyCells = if (emptyMovesOff) null else view.isEmpty.copyOf()
@@ -731,6 +754,7 @@ class BotService : AccessibilityService() {
                 }
                 for (l in learned) knownEntry.add(if (useDex) Dex.identify(l) else null)
                 if (known.isNotEmpty() && blog == null) blog = BattleLog(appVersion(), android.os.Build.MODEL ?: "?", bmp.width, bmp.height).also {
+                    it.holdMs = maxOf(prefs.holdMs, 30) + extraHold; it.moveMs = maxOf(prefs.moveMs, 80) + extraMove
                     it.team = knownEntry.mapNotNull { e -> e?.name }; it.fastCapture = CaptureService.instance != null
                 }
                 if (known.isEmpty()) {
@@ -792,7 +816,8 @@ class BotService : AccessibilityService() {
             // Blocos não contam a favor nem contra (fases com muitos blocos).
             // Nome (pela Dex) de cada espécie desta tela, e quais nomes são do time desta batalha
             val spName = HashMap<Int, String>()
-            if (useDex) for ((sp, look) in reader.speciesLook(view, feats)) Dex.identify(look)?.let { spName[sp] = it.baseName }
+            if (useDex) for (i in 0 until total) { val sp = view.species[i]
+                if (sp in 1000 until 2000) knownEntry.getOrNull(sp - 1000)?.let { spName[sp] = it.baseName } }
             val teamNames = knownEntry.mapNotNull { it?.baseName }.toHashSet()
             val knownFree = BooleanArray(total) { view.movable[it] && view.species[it] in 1000 until 2000 }
             val knownSpecies = (0 until total).filter { knownFree[it] }.map { view.species[it] }.toHashSet()
@@ -817,8 +842,11 @@ class BotService : AccessibilityService() {
                     adoptStreak = if (same) adoptStreak + 1 else 0
                     adopt = newLooks
                     if (adoptStreak >= 1) {
-                        known.addAll(newLooks)
-                        for (l in newLooks) knownEntry.add(if (useDex) Dex.identifyInBattle(l, knownEntry.filterNotNull()) else null)
+                        for (l in newLooks) {
+                            val e = if (useDex) admit(l, view) else null
+                            if (useDex && e == null) continue
+                            known.add(l); knownEntry.add(e)
+                        }
                         adopt = null; adoptStreak = 0; continue
                     }
                 } else { adopt = null; adoptStreak = 0 }
@@ -847,8 +875,8 @@ class BotService : AccessibilityService() {
             // tabuleiro bem reconhecido: guarda uma foto de referência para a calibração (a cada 20 s)
             if (recognized >= needed + 6 && now - lastGhost > 20_000) { lastGhost = now; wantGhost = true }
             // Pokémon novos que apareçam no meio da batalha (disruptions) entram na lista
-            if (known.size < 12) for (l in freeLooks(view, feats, 3)) if (!isKnown(l)) {
-                known.add(l); knownEntry.add(if (useDex) Dex.identifyInBattle(l, knownEntry.filterNotNull()) else null)
+            if (!useDex && known.size < 12) for (l in freeLooks(view, feats, 3)) if (!isKnown(l)) {
+                known.add(l); knownEntry.add(null)
             }
             // Pokémon que a Dex reconhece no tabuleiro (2+ casas) mas que ainda não estão no time do bot
             // (ex.: Roselia que começou com poucas peças): visto em 2 prints seguidos → passa a poder mexer.
@@ -858,7 +886,8 @@ class BotService : AccessibilityService() {
                     cnt[view.species[i]] = (cnt[view.species[i]] ?: 0) + 1
                 val seen = HashSet<String>()
                 for ((sp, look) in reader.speciesLook(view, feats)) {
-                    val e = Dex.identifyInBattle(look, knownEntry.filterNotNull()) ?: continue
+                    if (sp >= 1000) continue                                   // já é do time
+                    val e = admit(look, view) ?: continue
                     if (learner.isKnown(look) || (cnt[sp] ?: 0) < 2 || learner.isDisrupt(look)) continue
                     if (!e.isMega && e.baseName in teamNames) continue
                     seen.add(e.baseName)
@@ -897,9 +926,10 @@ class BotService : AccessibilityService() {
                     }
                     else if (lm.toEmpty) { if (moved) emptyOk++ else emptyFails++; if (emptyFails >= 3 && emptyOk == 0) emptyMovesOff = true }
                     if (pd.spec && !moved && pd.specCell < notIt.size) notIt[pd.specCell].add(pd.specSp)   // não era esse: risca
-                    if (moved) { realMoves++; megaCount += pd.megaCells; failed.clear(); cellFails.fill(0) }
+                    if (moved) { firstAccepted = true; realMoves++; megaCount += pd.megaCells; failed.clear(); cellFails.fill(0) }
                     else {
-                        if (!pd.spec) failed.add(lm.key)
+                        // abertura da batalha: o jogo ainda não aceita toque — não conta como jogada ruim
+                        if (!pd.spec && firstAccepted) failed.add(lm.key)
                         // vários arrastos CERTOS seguidos sem pegar: o arrasto está curto demais
                         // (o ajuste automático do arrasto foi removido: deixava o bot cada vez mais lento;
                         //  o arrasto é sempre o dos ajustes — mude "Segurar"/"Arrasto" se o jogo não aceitar)
@@ -939,7 +969,7 @@ class BotService : AccessibilityService() {
             val exploreCells = if (now < cloudOffUntil || !useDex) null else BooleanArray(total) { dkind[it] == 3 }
             // o mesmo Pokémon dividido em grupos (nuvem/efeito) vira uma espécie só, para combinar entre si
             val canon = HashMap<Int, Int>(); val firstByName = HashMap<String, Int>()
-            for ((sp, n) in spName) { val f0 = firstByName.getOrPut(n) { sp }; canon[sp] = f0 }
+            // (os grupos já são por Pokémon do time; não junta mais por nome — juntava caixote "Mega X" com X)
             val solverSpecies = IntArray(total) { i ->
                 val sp = view.species[i]
                 if (sp >= 0 && (knownFree[i] || (view.frozen[i] && sp in knownSpecies))) (canon[sp] ?: sp) else -(i + 1)
@@ -1125,7 +1155,7 @@ class BotService : AccessibilityService() {
 
             // Mais jogadas no MESMO print: o print do Android demora ~0,33 s; enquanto o próximo não vem,
             // joga em outras partes do tabuleiro que não têm nada a ver com as jogadas já feitas.
-            if (stageMode != 2 && !mv.explore && !mv.toEmpty && !isSpec) {
+            if (stageMode != 2 && firstAccepted && !mv.explore && !mv.toEmpty && !isSpec) {
                 var extraMoves = 0
                 var lastMv: Move = mv
                 while (extraMoves < 2 && running && System.currentTimeMillis() >= userPauseUntil) {
