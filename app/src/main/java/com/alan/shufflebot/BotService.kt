@@ -1072,19 +1072,39 @@ class BotService : AccessibilityService() {
             prevSolver = IntArray(total) { if (dkind[it] == 3) -1 else solverSpecies[it] }
             val guessedCells = if (exploreCells == null) null else BooleanArray(total) { dkind[it] == 3 && hidden[it] >= 0 }
             if (guessedCells != null) for (i in 0 until total) if (guessedCells[i]) { solverSpecies[i] = hidden[i]; blocked[i] = false }
-            // MODO TEMPO: só joga com casas que estão IGUAIS em dois prints seguidos. Peça caindo, sumindo
-            // ou coberta por efeito num print só não entra na conta — era a maior fonte de arrasto errado.
-            // (Casas paradas em outras partes do tabuleiro continuam sendo jogadas na hora.)
+            // MODO TEMPO: em vez de esperar um print a mais para "ter certeza" (o bot ficava parado olhando
+            // as peças caírem), decide pela física do tabuleiro NESTE print:
+            //  • peça que faz parte de uma trinca já formada está sumindo → não mexe;
+            //  • peça com buraco (ou peça sumindo) embaixo na coluna vai cair → não mexe;
+            //  • todo o resto está parado e pode ser jogado na hora.
+            // Peça congelada não cai e serve de chão. Casa vazia só vale como destino se já estava vazia antes.
             run {
+                val n = g.n
                 val clsNow = IntArray(total) { if (view.isEmpty[it]) -9 else if (view.species[it] in 1000 until 2000) view.species[it] else -1 }
                 val pc = prevCls
                 prevCls = clsNow
-                if (stageMode != 2 && pc != null && pc.size == total) {
-                    for (i in 0 until total) {
-                        if (dkind[i] == 3 || clsNow[i] == pc[i]) continue
-                        blocked[i] = true
-                        if (solverSpecies[i] >= 0) solverSpecies[i] = -(i + 1)
-                        emptyCells?.set(i, false)
+                if (stageMode != 2) {
+                    val clearing = BooleanArray(total)
+                    fun sp(i: Int) = if (dkind[i] == 3) -1 else clsNow[i]
+                    for (r in 0 until n) for (c in 0 until n) {
+                        val v = sp(r * n + c); if (v < 0) continue
+                        if (c + 2 < n && sp(r * n + c + 1) == v && sp(r * n + c + 2) == v) { clearing[r * n + c] = true; clearing[r * n + c + 1] = true; clearing[r * n + c + 2] = true }
+                        if (r + 2 < n && sp((r + 1) * n + c) == v && sp((r + 2) * n + c) == v) { clearing[r * n + c] = true; clearing[(r + 1) * n + c] = true; clearing[(r + 2) * n + c] = true }
+                    }
+                    for (c in 0 until n) {
+                        var supported = true
+                        for (r in n - 1 downTo 0) {
+                            val i = r * n + c
+                            val moving = when {
+                                dkind[i] == 3 -> false                         // nuvem: não dá para saber, não muda nada
+                                view.isEmpty[i] -> { supported = false; false }
+                                clearing[i] -> { if (!view.frozen[i]) supported = false; true }
+                                view.frozen[i] -> { supported = true; false }  // congelada não cai: vira chão
+                                else -> !supported
+                            }
+                            if (moving) { blocked[i] = true; if (solverSpecies[i] >= 0) solverSpecies[i] = -(i + 1) }
+                            if (view.isEmpty[i] && pc != null && pc.size == total && pc[i] != -9) emptyCells?.set(i, false)
+                        }
                     }
                 }
             }
