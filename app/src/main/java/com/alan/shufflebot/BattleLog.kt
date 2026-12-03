@@ -21,6 +21,7 @@ class BattleLog(private val build: String, private val device: String, private v
     @Volatile var mode = 0                       // 1 tempo, 2 jogadas
     @Volatile var team: List<String> = emptyList()
     @Volatile var fastCapture = false
+    @Volatile var capNote = ""
     @Volatile var holdMs = 0
     @Volatile var moveMs = 0
     var drags = 0; private set
@@ -56,6 +57,8 @@ class BattleLog(private val build: String, private val device: String, private v
         }
         val now = System.currentTimeMillis()
         timeMs[cat] = (timeMs[cat] ?: 0L) + (now - catSince)
+        // mudança de estado vira evento: mostra depois ONDE estavam as pausas (animação, cascata, sem jogada…)
+        if (c != cat && events.length() < 4000) events.put(JSONObject().put("t", now - start).put("k", "st").put("c", c).put("m", msg.take(48)))
         cat = c; catSince = now
     }
 
@@ -125,7 +128,7 @@ class BattleLog(private val build: String, private val device: String, private v
         o.put("v", 1).put("build", build).put("device", device).put("w", w).put("h", h)
         o.put("inicio", SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssZ", Locale.US).format(Date(start)))
         o.put("dur_ms", t()).put("resultado", result).put("inimigo", opponent).put("modo", mode)
-        o.put("time", JSONArray(team)).put("captura_rapida", fastCapture).put("segurar_ms", holdMs).put("arrasto_ms", moveMs)
+        o.put("time", JSONArray(team)).put("captura_rapida", fastCapture).put("captura_nota", capNote).put("segurar_ms", holdMs).put("arrasto_ms", moveMs)
         o.put("frames", frames).put("arrastos", drags).put("aceitas", accepted).put("recusadas", rejected)
         val ks = JSONObject(); for ((k, v) in kinds) ks.put(k, JSONArray().put(v[0]).put(v[1])); o.put("tipos", ks)
         val ts = JSONObject(); for ((k, v) in timeMs) ts.put(k, v); o.put("tempo_ms", ts)

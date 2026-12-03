@@ -235,7 +235,11 @@ class BotService : AccessibilityService() {
         val judged = b.lateOk + b.lateRej
         if (judged >= 40) {
             val acc = b.lateOk.toFloat() / judged
-            if (acc < 0.85f && prefs.gestStep > 0) { prefs.gestStep = prefs.gestStep - 1; prefs.gestLocked = true; sum += "\n⚙ arrasto voltou um degrau (limite deste celular)" }
+            if (acc < 0.85f && prefs.gestStep > 0) {
+                // uma batalha ruim pode ser acaso: só trava o limite na segunda
+                prefs.gestBad = prefs.gestBad + 1
+                if (prefs.gestBad >= 2) { prefs.gestStep = prefs.gestStep - 1; prefs.gestLocked = true; sum += "\n⚙ arrasto voltou um degrau (limite deste celular)" }
+            }
             else if (acc >= 0.92f && !prefs.gestLocked && prefs.gestStep < 5) { prefs.gestStep = prefs.gestStep + 1; sum += "\n⚙ arrasto mais curto na próxima (${b.holdMs - 5}+${b.moveMs - 10} ms)" }
         }
         Thread {
@@ -784,7 +788,7 @@ class BotService : AccessibilityService() {
                 if (known.isNotEmpty() && !isSystemPkg(foregroundPkg)) foregroundPkg?.let { if (prefs.gamePkg != it) prefs.gamePkg = it }
                 if (known.isNotEmpty() && blog == null) blog = BattleLog(appVersion(), android.os.Build.MODEL ?: "?", bmp.width, bmp.height).also {
                     it.holdMs = maxOf(maxOf(prefs.holdMs, 30) - 5 * prefs.gestStep, 20); it.moveMs = maxOf(maxOf(prefs.moveMs, 80) - 10 * prefs.gestStep, 70)
-                    it.team = knownEntry.mapNotNull { e -> e?.name }; it.fastCapture = CaptureService.instance != null
+                    it.team = knownEntry.mapNotNull { e -> e?.name }; it.fastCapture = CaptureService.instance != null; it.capNote = capNote
                 }
                 if (known.isEmpty()) {
                     if (now - waitingSince > 300_000) { autoStop("⏹ Parado: 5 min sem ver uma batalha"); return }
@@ -1430,15 +1434,39 @@ class BotService : AccessibilityService() {
      * se não bater, desliga a captura rápida e o bot segue com prints (que já funcionavam).
      * Retorna true se a captura está ok.
      */
+    @Volatile private var capVerified: CaptureService? = null
+    @Volatile private var capNote = ""
+
+    /**
+     * Confere a captura rápida até 3 vezes antes de desligar. Print e captura são tirados em instantes
+     * diferentes; com o jogo animando, UMA comparação pode dar diferente sem a captura estar errada
+     * (os dados mostraram a captura sendo desligada à toa e o bot caindo de ~3,1 para ~2,3 jogadas/s).
+     * Depois de aprovada uma vez, a mesma captura não é conferida de novo.
+     */
     private fun verifyCapture(): Boolean {
         val cap = CaptureService.instance ?: return false
-        val shot = screenshotRetry() ?: return true          // sem print para comparar: não decide agora
+        if (capVerified === cap) return true
+        var last = ""
+        repeat(3) { i ->
+            val r = verifyOnce(cap)
+            if (r == null) { capVerified = cap; capNote = "ok"; return true }
+            last = r
+            if (r.startsWith("tamanho")) { disableCapture(r); return false }
+            if (i < 2) Thread.sleep(350)
+        }
+        disableCapture(last)
+        return false
+    }
+
+    /** null = captura confere com o print; senão, o motivo. */
+    private fun verifyOnce(cap: CaptureService): String? {
+        val shot = screenshotRetry() ?: return null          // sem print para comparar: não decide agora
         val ref = IntArray(shot.width * shot.height)
         shot.getPixels(ref, 0, shot.width, 0, 0, shot.width, shot.height)
         val W = shot.width; val H = shot.height
         shot.recycle()
-        val f = cap.grab() ?: return false
-        if (f.width != W || f.height != H) { disableCapture("tamanho diferente (${f.width}x${f.height} vs ${W}x$H)"); return false }
+        val f = cap.grab() ?: return "captura sem imagem"
+        if (f.width != W || f.height != H) return "tamanho diferente (${f.width}x${f.height} vs ${W}x$H)"
         fun diff(swap: Boolean): Float {
             var s = 0L; var n = 0
             var y = H / 3
@@ -1455,13 +1483,13 @@ class BotService : AccessibilityService() {
             return if (n == 0) 999f else s.toFloat() / n
         }
         val d0 = diff(false); val d1 = diff(true)
-        if (d0 <= 18f) return true
-        if (d1 <= 18f) { cap.swapRB = !cap.swapRB; return true }
-        disableCapture("imagem diferente do print (${d0.toInt()})")
-        return false
+        if (d0 <= 18f) return null
+        if (d1 <= 18f) { cap.swapRB = !cap.swapRB; return null }
+        return "imagem diferente do print (${d0.toInt()})"
     }
 
     private fun disableCapture(why: String) {
+        capNote = why
         runCatching { CaptureService.instance?.stopCapture() }
         status("Captura rápida desligada: $why — usando prints")
     }

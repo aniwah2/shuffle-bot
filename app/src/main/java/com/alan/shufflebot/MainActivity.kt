@@ -143,7 +143,7 @@ class MainActivity : Activity() {
 
         col.addView(Button(this).apply {
             text = "Zerar o ajuste automático do arrasto (degrau ${prefs.gestStep}${if (prefs.gestLocked) ", travado" else ""})"
-            setOnClickListener { prefs.gestStep = 0; prefs.gestLocked = false; text = "Ajuste do arrasto zerado"; }
+            setOnClickListener { prefs.gestStep = 0; prefs.gestLocked = false; prefs.gestBad = 0; text = "Ajuste do arrasto zerado"; }
         })
         col.addView(Button(this).apply {
             text = "Trazer o painel do bot de volta para a tela"

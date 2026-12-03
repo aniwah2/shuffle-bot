@@ -58,8 +58,11 @@ class Prefs(ctx: Context) {
         get() = sp.getInt("gestStep", 0)
         set(v) = sp.edit().putInt("gestStep", v).apply()
     var gestLocked: Boolean
-        get() = sp.getBoolean("gestLocked", false)
-        set(v) = sp.edit().putBoolean("gestLocked", v).apply()
+        get() = sp.getBoolean("gestLocked2", false)
+        set(v) = sp.edit().putBoolean("gestLocked2", v).apply()
+    var gestBad: Int
+        get() = sp.getInt("gestBad", 0)
+        set(v) = sp.edit().putInt("gestBad", v).apply()
     /** Pacote do jogo (aprendido quando uma batalha é reconhecida) e se o painel some fora dele. */
     var gamePkg: String
         get() = sp.getString("gamePkg", "") ?: ""
