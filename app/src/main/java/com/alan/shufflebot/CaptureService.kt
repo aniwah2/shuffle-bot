@@ -140,8 +140,14 @@ class CaptureActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val mpm = getSystemService(MediaProjectionManager::class.java)
+        // Android 14+: pede direto a TELA INTEIRA. Sem isso o Android oferece "um único app" e, se a
+        // escolha for essa, a captura mostra outro app (ou preto) em vez do jogo — foi o que reprovou a
+        // captura no celular grande ("imagem diferente do print (102)") e derrubou o bot para ~1,6 jogadas/s.
+        val intent = if (android.os.Build.VERSION.SDK_INT >= 34)
+            mpm.createScreenCaptureIntent(android.media.projection.MediaProjectionConfig.createConfigForDefaultDisplay())
+        else mpm.createScreenCaptureIntent()
         @Suppress("DEPRECATION")
-        startActivityForResult(mpm.createScreenCaptureIntent(), 7)
+        startActivityForResult(intent, 7)
     }
 
     @Deprecated("API antiga, suficiente aqui")

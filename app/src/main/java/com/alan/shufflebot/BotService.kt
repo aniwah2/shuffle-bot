@@ -556,7 +556,7 @@ class BotService : AccessibilityService() {
     /** Pede a permissão da captura rápida se ela estiver marcada e não estiver rodando. */
     fun maybeRequestCapture() {
         val now = System.currentTimeMillis()
-        if (!Prefs(this).fastCapture || CaptureService.instance != null || captureDenied || captureRejected) return
+        if (!Prefs(this).fastCapture || CaptureService.instance != null || captureDenied || captureRejections >= 3) return
         if (now - lastCaptureAsk < 20_000) return
         lastCaptureAsk = now
         CaptureActivity.request(this)
@@ -1496,7 +1496,7 @@ class BotService : AccessibilityService() {
     }
 
     @Volatile private var captureDenied = false      // você recusou a permissão
-    @Volatile private var captureRejected = false    // a conferência reprovou a captura (imagem diferente)
+    @Volatile private var captureRejections = 0      // vezes que a conferência reprovou a captura nesta sessão
 
     /**
      * Confere se a captura rápida mostra a MESMA imagem que o print normal. Corrige cor trocada;
@@ -1558,7 +1558,7 @@ class BotService : AccessibilityService() {
     }
 
     private fun disableCapture(why: String) {
-        capNote = why; captureRejected = true
+        capNote = why; captureRejections++
         runCatching { CaptureService.instance?.stopCapture() }
         status("Captura rápida desligada: $why — usando prints")
     }
