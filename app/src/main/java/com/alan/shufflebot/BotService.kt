@@ -95,14 +95,10 @@ class BotService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event?.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
         val pkg = event.packageName?.toString() ?: return
-        if (pkg == packageName) { showPanel(true); return }  // abriu o app do bot: painel sempre aparece
+        if (pkg == packageName) return  // o nosso próprio painel não conta
         foregroundPkg = pkg
-        // Fora do Pokémon Shuffle o painel some sozinho (não precisa mais fechar o app para tirá-lo da tela)
-        val prefs = Prefs(this)
-        val game = prefs.gamePkg
-        if (!prefs.hideOutside || game.isEmpty()) return
-        if (pkg == game) showPanel(true)
-        else if (!running && !isSystemWindow(pkg)) showPanel(false)
+        // (o painel NÃO some mais sozinho: os avisos do Android sobre troca de janela disparam com volume,
+        //  toque longo, teclado… e o painel ficava piscando. Agora só some pelo botão ✕ do próprio painel.)
     }
 
     private fun isSystemWindow(p: String) = p == "com.android.systemui" || p == "android" || p.contains("permissioncontroller") ||
@@ -180,6 +176,12 @@ class BotService : AccessibilityService() {
         row.addView(calib)
         row.addView(team)
         row.addView(debug)
+        // ✕ esconde o painel sem fechar o app (fechar o app derruba o serviço). Volta abrindo o app Shuffle Bot.
+        row.addView(smallButton("✕") {
+            if (running) stopBot()
+            showPanel(false)
+            android.widget.Toast.makeText(this, "Painel escondido. Abra o app Shuffle Bot para ele voltar.", android.widget.Toast.LENGTH_LONG).show()
+        })
         teamBtn = team
         root.addView(handle); root.addView(status); root.addView(rec); root.addView(row)
 
