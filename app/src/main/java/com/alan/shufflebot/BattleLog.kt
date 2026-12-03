@@ -143,7 +143,7 @@ class BattleLog(private val build: String, private val device: String, private v
         /** Envia um arquivo para o repositório de dados (API de conteúdo do GitHub). Retorna null se deu certo, ou o erro. */
         fun upload(repo: String, token: String, path: String, bytes: ByteArray): String? = try {
             val c = URL("https://api.github.com/repos/$repo/contents/$path").openConnection() as HttpURLConnection
-            c.requestMethod = "PUT"; c.doOutput = true; c.connectTimeout = 10_000; c.readTimeout = 20_000
+            c.requestMethod = "PUT"; c.doOutput = true; c.connectTimeout = 20_000; c.readTimeout = 90_000
             c.setRequestProperty("Authorization", "Bearer $token")
             c.setRequestProperty("Accept", "application/vnd.github+json")
             c.setRequestProperty("Content-Type", "application/json")
