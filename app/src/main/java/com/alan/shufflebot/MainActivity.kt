@@ -168,6 +168,8 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         BotService.instance?.showPanel(true)
+        // momento calmo para renovar a captura rápida (ela cai quando a tela bloqueia), em vez de no meio da fase
+        BotService.instance?.maybeRequestCapture()
         // ao abrir o app, já avisa no botão se saiu versão nova
         Thread {
             val latest = Updater.latestBuild() ?: return@Thread

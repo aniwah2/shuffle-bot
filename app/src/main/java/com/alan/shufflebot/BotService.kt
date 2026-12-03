@@ -228,12 +228,13 @@ class BotService : AccessibilityService() {
         val b = blog ?: return ""
         blog = null
         if (b.drags == 0) return ""
-        var sum = b.summary()
-        val prefs = Prefs(this)
+        val prefs0 = Prefs(this)
+        var sum = b.summary() + (if (prefs0.fastCapture && !b.fastCapture) "\n⚠ esta batalha foi SEM captura rápida (mais lenta e com mais erro)" else "")
+        val prefs = prefs0
         // Ajuste do arrasto pelos números da batalha: se o jogo aceitou 92%+ das jogadas, o próximo arrasto
         // fica um degrau mais curto (mais rápido). Se cair abaixo de 85%, volta um degrau e para de encurtar.
         val judged = b.lateOk + b.lateRej
-        if (judged >= 40) {
+        if (judged >= 40 && b.fastCapture) {      // só batalhas com captura rápida servem de medida
             val acc = b.lateOk.toFloat() / judged
             if (acc < 0.85f && prefs.gestStep > 0) {
                 // uma batalha ruim pode ser acaso: só trava o limite na segunda
@@ -499,7 +500,7 @@ class BotService : AccessibilityService() {
 
     /** Chamado pela tela de permissão de captura: liga o bot (com ou sem captura rápida). */
     fun onCaptureReady(ok: Boolean) {
-        if (!ok) status("Sem captura rápida — seguindo com prints")
+        if (!ok) { captureDenied = true; status("Sem captura rápida — seguindo com prints") }
         main.postDelayed({ launchWorker() }, if (ok) 600 else 0)
     }
 
@@ -509,10 +510,20 @@ class BotService : AccessibilityService() {
         // O bot começa NA HORA com prints. Se a captura rápida estiver marcada, a permissão é pedida em
         // paralelo e, quando for concedida, o bot passa a usá-la sozinho (sem travar esperando a janela).
         launchWorker()
-        if (Prefs(this).fastCapture && CaptureService.instance == null && !captureAsked) {
-            captureAsked = true
-            CaptureActivity.request(this)
-        }
+        // A captura cai sozinha quando a tela apaga/bloqueia (regra do Android). Antes o bot só pedia a
+        // permissão UMA vez e passava o resto do dia nos prints lentos. Agora pede de novo sempre que ela
+        // tiver caído — menos se você recusou ou se a conferência reprovou a captura neste celular.
+        maybeRequestCapture()
+    }
+
+    @Volatile private var lastCaptureAsk = 0L
+    /** Pede a permissão da captura rápida se ela estiver marcada e não estiver rodando. */
+    fun maybeRequestCapture() {
+        val now = System.currentTimeMillis()
+        if (!Prefs(this).fastCapture || CaptureService.instance != null || captureDenied || captureRejected) return
+        if (now - lastCaptureAsk < 20_000) return
+        lastCaptureAsk = now
+        CaptureActivity.request(this)
     }
 
     private fun launchWorker() {
@@ -1100,7 +1111,7 @@ class BotService : AccessibilityService() {
                     else -> '?'
                 }
             })
-            blog?.let { it.frame(); it.mode = stageMode; it.opponent = opponentRef.get()?.name; it.team = knownEntry.mapNotNull { e -> e?.name } }
+            blog?.let { it.frame(); it.fastCapture = CaptureService.instance != null; it.mode = stageMode; it.opponent = opponentRef.get()?.name; it.team = knownEntry.mapNotNull { e -> e?.name } }
             fun bestMove() = if (stageMode == 2)
                 Solver.bestPlanned(solverSpecies, g.n, failed, blocked, view.frozen, roles, emptyCells, value,
                     if (useDex) dkind else null, exploreCells, guessedCells)
@@ -1427,7 +1438,8 @@ class BotService : AccessibilityService() {
         return img
     }
 
-    @Volatile private var captureAsked = false
+    @Volatile private var captureDenied = false      // você recusou a permissão
+    @Volatile private var captureRejected = false    // a conferência reprovou a captura (imagem diferente)
 
     /**
      * Confere se a captura rápida mostra a MESMA imagem que o print normal. Corrige cor trocada;
@@ -1489,7 +1501,7 @@ class BotService : AccessibilityService() {
     }
 
     private fun disableCapture(why: String) {
-        capNote = why
+        capNote = why; captureRejected = true
         runCatching { CaptureService.instance?.stopCapture() }
         status("Captura rápida desligada: $why — usando prints")
     }
