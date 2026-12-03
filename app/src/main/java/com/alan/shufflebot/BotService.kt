@@ -221,7 +221,43 @@ class BotService : AccessibilityService() {
 
     // ---------------------------------------------------------------- registro da batalha
     @Volatile private var blog: BattleLog? = null
-    private fun logDir() = java.io.File(getExternalFilesDir(null) ?: filesDir, "logs").apply { mkdirs() }
+    fun logDir() = java.io.File(getExternalFilesDir(null) ?: filesDir, "logs").apply { mkdirs() }
+    @Volatile private var lastAutosave = 0L
+    private val flushing = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /** Batalhas gravadas que ainda não foram enviadas. */
+    fun pendingLogs(): Int = (logDir().listFiles { f -> f.isFile && f.name.endsWith(".json") } ?: emptyArray()).size
+
+    /**
+     * Envia o que estiver pendente (em segundo plano). Chamado no fim de cada batalha, ao tocar em Iniciar e
+     * ao abrir o app — antes só tentava no fim da batalha, e se falhasse ficava esperando a próxima.
+     */
+    fun flushLogsAsync(onDone: ((String?) -> Unit)? = null) {
+        val prefs = Prefs(this)
+        if (prefs.dataRepo.isBlank() || prefs.dataToken.isBlank()) { onDone?.invoke("envio não configurado"); return }
+        if (!flushing.compareAndSet(false, true)) { onDone?.invoke("já está enviando"); return }
+        Thread {
+            var err: String? = null
+            try {
+                // batalha interrompida (app fechado no meio): o rascunho salvo vira registro
+                (logDir().listFiles { f -> f.isFile && f.name.endsWith(".tmp") } ?: emptyArray()).forEach { t ->
+                    if (blog == null || !t.name.contains(blog!!.fileName())) t.renameTo(java.io.File(logDir(), t.name.removePrefix("andamento-").removeSuffix(".tmp")))
+                }
+                err = BattleLog.flush(logDir(), prefs.dataRepo, prefs.dataToken, 30)
+                if (err != null) { Thread.sleep(20_000); err = BattleLog.flush(logDir(), prefs.dataRepo, prefs.dataToken, 30) }   // segunda tentativa
+            } catch (e: Exception) { err = e.javaClass.simpleName } finally { flushing.set(false) }
+            onDone?.invoke(err)
+        }.start()
+    }
+
+    /** Salva um rascunho da batalha em andamento a cada 8 s, para não perder o registro se o app for fechado. */
+    private fun autosaveLog() {
+        val b = blog ?: return
+        val now = System.currentTimeMillis()
+        if (now - lastAutosave < 8000) return
+        lastAutosave = now
+        Thread { runCatching { java.io.File(logDir(), "andamento-" + b.fileName() + ".tmp").writeText(b.toJson("interrompida (app fechado no meio da batalha)").toString()) } }.start()
+    }
 
     /** Fecha o registro da batalha: grava o arquivo, tenta enviar e devolve o placar para o painel. */
     private fun finishLog(result: String): String {
@@ -243,15 +279,14 @@ class BotService : AccessibilityService() {
             }
             else if (acc >= 0.92f && !prefs.gestLocked && prefs.gestStep < 5) { prefs.gestStep = prefs.gestStep + 1; sum += "\n⚙ arrasto mais curto na próxima (${b.holdMs - 5}+${b.moveMs - 10} ms)" }
         }
-        Thread {
-            runCatching {
-                java.io.File(logDir(), b.fileName()).writeText(b.toJson(result).toString())
-                if (prefs.dataRepo.isNotBlank() && prefs.dataToken.isNotBlank()) {
-                    val err = BattleLog.flush(logDir(), prefs.dataRepo, prefs.dataToken)
-                    main.post { statusText?.let { tv -> tv.text = tv.text.toString() + (if (err == null) "\n☁ dados enviados" else "\n☁ não enviou: $err (tenta de novo na próxima)") } }
-                }
-            }
-        }.start()
+        runCatching {
+            java.io.File(logDir(), b.fileName()).writeText(b.toJson(result).toString())
+            java.io.File(logDir(), "andamento-" + b.fileName() + ".tmp").delete()
+        }
+        flushLogsAsync { err ->
+            val left = pendingLogs()
+            main.post { statusText?.let { tv -> tv.text = tv.text.toString() + (if (err == null) "\n☁ dados enviados" else "\n☁ não enviou: $err ($left aguardando)") } }
+        }
         return "\n" + sum
     }
 
@@ -514,6 +549,7 @@ class BotService : AccessibilityService() {
         // permissão UMA vez e passava o resto do dia nos prints lentos. Agora pede de novo sempre que ela
         // tiver caído — menos se você recusou ou se a conferência reprovou a captura neste celular.
         maybeRequestCapture()
+        flushLogsAsync()
     }
 
     @Volatile private var lastCaptureAsk = 0L
@@ -1111,6 +1147,7 @@ class BotService : AccessibilityService() {
                     else -> '?'
                 }
             })
+            autosaveLog()
             blog?.let { it.frame(); it.fastCapture = CaptureService.instance != null; it.mode = stageMode; it.opponent = opponentRef.get()?.name; it.team = knownEntry.mapNotNull { e -> e?.name } }
             fun bestMove() = if (stageMode == 2)
                 Solver.bestPlanned(solverSpecies, g.n, failed, blocked, view.frozen, roles, emptyCells, value,

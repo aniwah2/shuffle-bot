@@ -18,6 +18,11 @@ class MainActivity : Activity() {
 
     private lateinit var serviceState: TextView
     private var updateBtn: Button? = null
+    private var pendingText: TextView? = null
+    private fun refreshPending() {
+        val n = BotService.instance?.pendingLogs()
+        pendingText?.text = if (n == null) "" else if (n == 0) "Todas as batalhas gravadas já foram enviadas." else "$n batalha(s) gravada(s) aguardando envio."
+    }
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
@@ -141,6 +146,18 @@ class MainActivity : Activity() {
             }
         })
 
+        val pendTxt = text("", 13f, Color.GRAY); pendingText = pendTxt
+        col.addView(pendTxt)
+        col.addView(Button(this).apply {
+            text = "Enviar dados pendentes agora"
+            setOnClickListener {
+                val svc = BotService.instance
+                if (svc == null) { Toast.makeText(this@MainActivity, "Ative o serviço primeiro", Toast.LENGTH_SHORT).show(); return@setOnClickListener }
+                Toast.makeText(this@MainActivity, "Enviando…", Toast.LENGTH_SHORT).show()
+                svc.flushLogsAsync { err -> runOnUiThread {
+                    Toast.makeText(this@MainActivity, if (err == null) "✅ Tudo enviado" else "❌ $err", Toast.LENGTH_LONG).show(); refreshPending() } }
+            }
+        })
         col.addView(Button(this).apply {
             text = "Zerar o ajuste automático do arrasto (degrau ${prefs.gestStep}${if (prefs.gestLocked) ", travado" else ""})"
             setOnClickListener { prefs.gestStep = 0; prefs.gestLocked = false; prefs.gestBad = 0; text = "Ajuste do arrasto zerado"; }
@@ -170,6 +187,8 @@ class MainActivity : Activity() {
         BotService.instance?.showPanel(true)
         // momento calmo para renovar a captura rápida (ela cai quando a tela bloqueia), em vez de no meio da fase
         BotService.instance?.maybeRequestCapture()
+        BotService.instance?.flushLogsAsync { runOnUiThread { refreshPending() } }
+        refreshPending()
         // ao abrir o app, já avisa no botão se saiu versão nova
         Thread {
             val latest = Updater.latestBuild() ?: return@Thread
