@@ -36,6 +36,12 @@ class BattleLog(private val build: String, private val device: String, private v
     private val idx = IdentityHashMap<Any, Int>()
     private var lastMoveAt = 0L
     private var firstOk = false
+    // Só o MIOLO da batalha entra no placar: do 1º ao último arrasto aceito. A abertura e, principalmente,
+    // os ~7 s entre a última jogada e o "CLEAR" aparecer eram somados como "animação" e inflavam o número.
+    private var snapFirst: Map<String, Long>? = null; private var snapLast: Map<String, Long>? = null
+    private var tFirstOk = 0L; private var tLastOk = 0L
+    private fun snap(): Map<String, Long> { state0(); return HashMap(timeMs) }
+    private fun state0() { val now = System.currentTimeMillis(); timeMs[cat] = (timeMs[cat] ?: 0L) + (now - catSince); catSince = now }
     var lateOk = 0; private set          // depois da primeira jogada aceita (a abertura da batalha não conta)
     var lateRej = 0; private set
     private var rejSamples = 0; private var semSamples = 0
@@ -77,7 +83,11 @@ class BattleLog(private val build: String, private val device: String, private v
         val e = events.optJSONObject(i) ?: return
         e.put("ok", ok)
         val k = kinds.getOrPut(e.optString("kind", "normal")) { IntArray(2) }
-        if (ok) { accepted++; k[0]++; firstOk = true; lateOk++ } else { rejected++; k[1]++; if (firstOk) lateRej++ }
+        if (ok) {
+            accepted++; k[0]++; lateOk++
+            if (!firstOk) { firstOk = true; snapFirst = snap(); tFirstOk = t() }
+            snapLast = snap(); tLastOk = t()
+        } else { rejected++; k[1]++; if (firstOk) lateRej++ }
         if (!ok && firstOk && rejSamples < 3 && before != null) {
             rejSamples++
             samples.put(JSONObject().put("t", e.optLong("t")).put("k", "recusada").put("ev", i)
@@ -113,13 +123,15 @@ class BattleLog(private val build: String, private val device: String, private v
 
     @Synchronized fun summary(): String {
         state(cat)
-        val play = ((timeMs["jogando"] ?: 0L) + (timeMs["sem_jogada"] ?: 0L) + (timeMs["cascata"] ?: 0L) + (timeMs["animacao"] ?: 0L)) / 1000f
-        val judged = accepted + rejected
-        val pct = if (judged > 0) accepted * 100 / judged else 0
-        val rate = if (play > 0.5f) accepted / play else 0f
-        fun s(k: String) = String.format(Locale.US, "%.0f", (timeMs[k] ?: 0L) / 1000f)
-        return "📊 $accepted aceitas de $drags arrastos ($pct%) • " + String.format(Locale.US, "%.1f", rate) + "/s\n" +
-            "parado: sem jogada ${s("sem_jogada")}s • animação ${s("animacao")}s • cascata ${s("cascata")}s"
+        val a = snapFirst; val z = snapLast
+        fun mid(k: String) = if (a == null || z == null) 0f else ((z[k] ?: 0L) - (a[k] ?: 0L)) / 1000f
+        val play = (tLastOk - tFirstOk) / 1000f
+        val judged = lateOk + lateRej
+        val pct = if (judged > 0) lateOk * 100 / judged else 0
+        val rate = if (play > 0.5f) lateOk / play else 0f
+        fun s(k: String) = String.format(Locale.US, "%.0f", mid(k))
+        return "📊 $lateOk aceitas de $judged (${pct}%) • " + String.format(Locale.US, "%.1f", rate) + "/s em ${play.toInt()} s de jogo\n" +
+            "parado no meio: sem jogada ${s("sem_jogada")}s • animação do jogo ${s("animacao")}s" + (if (mid("cascata") >= 1f) " • cascata ${s("cascata")}s" else "")
     }
 
     @Synchronized fun toJson(result: String): JSONObject {
@@ -132,6 +144,7 @@ class BattleLog(private val build: String, private val device: String, private v
         o.put("frames", frames).put("arrastos", drags).put("aceitas", accepted).put("recusadas", rejected)
         val ks = JSONObject(); for ((k, v) in kinds) ks.put(k, JSONArray().put(v[0]).put(v[1])); o.put("tipos", ks)
         val ts = JSONObject(); for ((k, v) in timeMs) ts.put(k, v); o.put("tempo_ms", ts)
+        o.put("miolo_ms", tLastOk - tFirstOk)
         o.put("eventos", events).put("amostras", samples)
         return o
     }
