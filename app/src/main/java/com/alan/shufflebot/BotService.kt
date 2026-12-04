@@ -272,12 +272,12 @@ class BotService : AccessibilityService() {
         val judged = b.lateOk + b.lateRej
         if (judged >= 40 && b.fastCapture) {      // só batalhas com captura rápida servem de medida
             val acc = b.lateOk.toFloat() / judged
-            if (acc < 0.85f && prefs.gestStep > 0) {
+            if (acc < 0.84f && prefs.gestStep > 0) {
                 // uma batalha ruim pode ser acaso: só trava o limite na segunda
                 prefs.gestBad = prefs.gestBad + 1
                 if (prefs.gestBad >= 2) { prefs.gestStep = prefs.gestStep - 1; prefs.gestLocked = true; sum += "\n⚙ arrasto voltou um degrau (limite deste celular)" }
             }
-            else if (acc >= 0.92f && !prefs.gestLocked && prefs.gestStep < 5) { prefs.gestStep = prefs.gestStep + 1; sum += "\n⚙ arrasto mais curto na próxima (${b.holdMs - 5}+${b.moveMs - 10} ms)" }
+            else if (acc >= 0.90f && !prefs.gestLocked && prefs.gestStep < 4) { prefs.gestStep = prefs.gestStep + 1; sum += "\n⚙ arrasto mais curto na próxima (${b.holdMs - 5}+${b.moveMs - 10} ms)" }
         }
         runCatching {
             java.io.File(logDir(), b.fileName()).writeText(b.toJson(result).toString())
@@ -665,6 +665,10 @@ class BotService : AccessibilityService() {
         var groupsNow = IntArray(0)              // grupo (Pokémon) de cada aparência conhecida
         var firstAccepted = false                // o jogo já aceitou alguma jogada nesta batalha?
         var noMoveSince = 0L; var lenient = false
+        // Teste A/B medido pelos registros: uma batalha usa a regra "física do tabuleiro", a seguinte usa
+        // "igual em dois prints". O registro guarda qual foi, e os números decidem qual fica.
+        val ruleTwoPrints = (prefs.abCount % 2 == 1)
+        prefs.abCount = prefs.abCount + 1
         /**
          * Algo novo no tabuleiro pode entrar no time? Só se for (a) o Mega de alguém do time, com a forma
          * normal dele fora do tabuleiro (quando evolui, todos os ícones trocam), ou (b) um Pokémon que a Dex
@@ -835,7 +839,7 @@ class BotService : AccessibilityService() {
                 if (known.isNotEmpty() && !isSystemPkg(foregroundPkg)) foregroundPkg?.let { if (prefs.gamePkg != it) prefs.gamePkg = it }
                 if (known.isNotEmpty() && blog == null) blog = BattleLog(appVersion(), android.os.Build.MODEL ?: "?", bmp.width, bmp.height).also {
                     it.holdMs = maxOf(maxOf(prefs.holdMs, 30) - 5 * prefs.gestStep, 20); it.moveMs = maxOf(maxOf(prefs.moveMs, 80) - 10 * prefs.gestStep, 70)
-                    it.team = knownEntry.mapNotNull { e -> e?.name }; it.fastCapture = CaptureService.instance != null; it.capNote = capNote
+                    it.team = knownEntry.mapNotNull { e -> e?.name }; it.fastCapture = CaptureService.instance != null; it.capNote = capNote; it.rule = if (ruleTwoPrints) "2prints" else "fisica"
                 }
                 if (known.isEmpty()) {
                     if (now - waitingSince > 300_000) { autoStop("⏹ Parado: 5 min sem ver uma batalha"); return }
@@ -1083,7 +1087,7 @@ class BotService : AccessibilityService() {
                 val clsNow = IntArray(total) { if (view.isEmpty[it]) -9 else if (view.species[it] in 1000 until 2000) view.species[it] else -1 }
                 val pc = prevCls
                 prevCls = clsNow
-                if (stageMode != 2) {
+                if (stageMode != 2 && !ruleTwoPrints) {
                     val clearing = BooleanArray(total)
                     fun sp(i: Int) = if (dkind[i] == 3) -1 else clsNow[i]
                     for (r in 0 until n) for (c in 0 until n) {
@@ -1105,6 +1109,14 @@ class BotService : AccessibilityService() {
                             if (moving) { blocked[i] = true; if (solverSpecies[i] >= 0) solverSpecies[i] = -(i + 1) }
                             if (view.isEmpty[i] && pc != null && pc.size == total && pc[i] != -9) emptyCells?.set(i, false)
                         }
+                    }
+                } else if (stageMode != 2 && pc != null && pc.size == total) {
+                    // regra antiga (comparação A/B): só usa casa que está igual em dois prints seguidos
+                    for (i in 0 until total) {
+                        if (dkind[i] == 3 || clsNow[i] == pc[i]) continue
+                        blocked[i] = true
+                        if (solverSpecies[i] >= 0) solverSpecies[i] = -(i + 1)
+                        emptyCells?.set(i, false)
                     }
                 }
             }

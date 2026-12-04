@@ -58,11 +58,11 @@ class Prefs(ctx: Context) {
         get() = sp.getInt("gestStep", 0)
         set(v) = sp.edit().putInt("gestStep", v).apply()
     var gestLocked: Boolean
-        get() = sp.getBoolean("gestLocked2", false)
-        set(v) = sp.edit().putBoolean("gestLocked2", v).apply()
+        get() = sp.getBoolean("gestLocked3", false)
+        set(v) = sp.edit().putBoolean("gestLocked3", v).apply()
     var gestBad: Int
-        get() = sp.getInt("gestBad", 0)
-        set(v) = sp.edit().putInt("gestBad", v).apply()
+        get() = sp.getInt("gestBad2", 0)
+        set(v) = sp.edit().putInt("gestBad2", v).apply()
     /** Pacote do jogo (aprendido quando uma batalha é reconhecida) e se o painel some fora dele. */
     var gamePkg: String
         get() = sp.getString("gamePkg", "") ?: ""
@@ -70,6 +70,9 @@ class Prefs(ctx: Context) {
     var hideOutside: Boolean
         get() = sp.getBoolean("hideOutside", true)
         set(v) = sp.edit().putBoolean("hideOutside", v).apply()
+    var abCount: Int
+        get() = sp.getInt("abCount", 0)
+        set(v) = sp.edit().putInt("abCount", v).apply()
     var panelX: Int
         get() = sp.getInt("px", 20)
         set(v) = sp.edit().putInt("px", v).apply()
