@@ -77,6 +77,16 @@ class MainActivity : Activity() {
             setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
         })
 
+        col.addView(Button(this).apply {
+            text = "Desligar o serviço agora (para usar app de banco)"
+            setOnClickListener {
+                val svc = BotService.instance
+                if (svc == null) Toast.makeText(this@MainActivity, "O serviço já está desligado", Toast.LENGTH_SHORT).show()
+                else { svc.turnOff(); Toast.makeText(this@MainActivity, "Serviço desligado. Para voltar a usar o bot, toque em \"Ativar serviço\".", Toast.LENGTH_LONG).show() }
+                serviceState.postDelayed({ onResume() }, 600)
+            }
+        })
+
         col.addView(text("Ajustes", 18f, Color.BLACK))
 
         fun numberField(label: String, value: Int): EditText {

@@ -110,6 +110,13 @@ class BotService : AccessibilityService() {
         if (v.visibility != want) { v.visibility = want; if (show) clampPanel() }
     }
 
+    /** Desliga o próprio serviço de acessibilidade (apps de banco se recusam a abrir com ele ligado). */
+    fun turnOff() {
+        stopBot()
+        runCatching { CaptureService.instance?.stopCapture() }
+        disableSelf()
+    }
+
     override fun onInterrupt() { stopBot() }
 
     override fun onDestroy() {
