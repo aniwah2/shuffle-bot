@@ -725,7 +725,8 @@ class BotService : AccessibilityService() {
         val infoRef = java.util.concurrent.atomic.AtomicReference<String?>(null)
         var movesLeft = -1; var movesAtDrag = -1; var hudOdd = -1
         var pendingSpec: Pair<Int, Int>? = null
-        var lastUnstable = 0L; var beforeLabels: IntArray? = null
+        var lastUnstable = 0L; var beforeLabels: IntArray? = null; var prevSettleLab: IntArray? = null
+        val distrust = LongArray(64)
         var retryKey = -1L; var retryMove: Move? = null
         var settling = false; var stableFrames = 0; var prevSettle: Array<FloatArray>? = null
         var failStreak = 0
@@ -1165,10 +1166,13 @@ class BotService : AccessibilityService() {
             // MODO JOGADAS: uma jogada por vez. Depois de arrastar, espera a cascata terminar (tabuleiro
             // parado em 2 prints seguidos) e confere pelo contador se o jogo aceitou a jogada.
             if (stageMode == 2 && settling) {
-                val ch = prevSettle?.let { reader.changedCells(it, feats, 18f) } ?: 99
-                prevSettle = feats
-                // Ícones de Mega e o fundo piscam: até 3 casas mudando conta como "parado".
-                if (ch > 3) lastUnstable = now
+                // "Parado" = o tabuleiro LIDO (qual Pokémon em cada casa) não mudou. Comparar a imagem não serve:
+                // nas últimas jogadas o fundo pisca em vermelho e há brilhos por cima, e o bot esperava 4 s à toa.
+                val labNow = IntArray(total) { if (view.isEmpty[it]) -9 else if (view.species[it] in 1000 until 2000) view.species[it] else -1 }
+                val pl = prevSettleLab
+                val ch = if (pl == null || pl.size != total) 99 else (0 until total).count { labNow[it] != pl[it] && labNow[it] != -1 && pl[it] != -1 }
+                prevSettleLab = labNow
+                if (ch > 0) lastUnstable = now
                 // Fase de jogadas não tem pressa: espera o tabuleiro ficar parado por 0,45 s (cascata, habilidade
                 // e a vez do inimigo). Os registros mostraram o bot arrastando cedo demais, o jogo recusando,
                 // e a MELHOR jogada sendo descartada por causa disso.
@@ -1187,7 +1191,14 @@ class BotService : AccessibilityService() {
                     val ps = pendingSpec
                     if (ps != null && ps.first < notIt.size) notIt[ps.first].add(ps.second)
                     else if (retryKey != lm.key) { retryKey = lm.key; retryMove = lm }      // 1ª recusa: tenta a MESMA jogada de novo
-                    else { failed.add(lm.key); retryMove = null }                           // 2ª recusa: aí sim descarta
+                    else {
+                        // 2ª recusa: a combinação que o bot "viu" não existe — alguma peça dela foi lida errado.
+                        // Descarta a jogada E desconfia de todas as casas dessa combinação por 20 s, para não
+                        // ficar montando outras jogadas em cima da mesma peça mal lida.
+                        failed.add(lm.key); retryMove = null
+                        for (c in lm.cells) if (c in distrust.indices) distrust[c] = now + 20_000
+                        if (lm.to in distrust.indices) distrust[lm.to] = now + 20_000
+                    }
                 }
                 pendingSpec = null
                 lastMove = null; beforeMove = null; beforeLabels = null
@@ -1206,6 +1217,7 @@ class BotService : AccessibilityService() {
             })
             autosaveLog()
             blog?.let { it.frame(); it.fastCapture = CaptureService.instance != null; it.mode = stageMode; it.opponent = opponentRef.get()?.name; it.team = knownEntry.mapNotNull { e -> e?.name } }
+            if (stageMode == 2) for (i in 0 until total) if (distrust[i] > now) { blocked[i] = true; if (solverSpecies[i] >= 0) solverSpecies[i] = -(i + 1) }
             fun bestMove() = if (stageMode == 2)
                 Solver.bestPlanned(solverSpecies, g.n, failed, blocked, view.frozen, roles, emptyCells, value,
                     if (useDex) dkind else null, exploreCells, guessedCells)
@@ -1288,12 +1300,12 @@ class BotService : AccessibilityService() {
             lastMove = mv
             val isSpec = mv === specMove
             specMove = null
-            blog?.drag(mv, mv.from, mv.to, mv.score, if (isSpec) "aposta" else if (mv.explore) "nuvem" else if (mv.toEmpty) "vazia" else if (lenient) "frouxa" else "normal", boardStr())
+            blog?.drag(mv, mv.from, mv.to, mv.score, if (isSpec) "aposta" else if (mv.explore) "nuvem" else if (mv.toEmpty) "vazia" else if (lenient) "frouxa" else if (stageMode == 2) "jogada(${movesLeft})" else "normal", boardStr())
             noMoveSince = 0L
             drag(g.center(mv.from), g.center(mv.to), prefs, stageMode == 2)
             moveDoneAt = System.currentTimeMillis()
             if (stageMode == 2) {
-                settling = true; stableFrames = 0; prevSettle = null; movesAtDrag = movesLeft; lastUnstable = moveDoneAt
+                settling = true; stableFrames = 0; prevSettle = null; prevSettleLab = null; movesAtDrag = movesLeft; lastUnstable = moveDoneAt
                 beforeLabels = IntArray(total) { if (view.isEmpty[it]) -9 else view.species[it] }
                 if (isSpec && specCell < notIt.size) pendingSpec = Pair(specCell, specSp) else pendingSpec = null
                 continue
