@@ -1213,7 +1213,8 @@ class BotService : AccessibilityService() {
                 if (useDex) dkind else null, exploreCells, guessedCells)
             var mv = bestMove()
             // jogada recusada uma vez (provavelmente arrastada cedo demais): repete se ainda for possível
-            if (stageMode == 2) retryMove?.let { rm ->
+            val rm = retryMove
+            if (stageMode == 2 && rm != null) {
                 retryMove = null
                 if (!blocked[rm.from] && (rm.toEmpty || !blocked[rm.to]) && !failed.contains(rm.key) &&
                     solverSpecies[rm.from] >= 0) mv = rm
