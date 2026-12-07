@@ -225,6 +225,12 @@ class SpeciesValue(n: Int) {
     val dmgFactor = Array(n) { floatArrayOf(1f, 1f, 1f) }   // multiplicador esperado da habilidade (3/4/5)
     val flat = Array(n) { floatArrayOf(0f, 0f, 0f) }        // bônus fixo (habilidades de suporte)
     val bigBonus = FloatArray(n) { 1f }
+    // --- modelo de DANO (fases de jogadas): números na escala do jogo
+    val dmg = FloatArray(n) { 60f }                          // ataque × tipo contra o inimigo
+    val skill = Array(n) { floatArrayOf(1f, 1f, 1f) }        // multiplicador esperado da habilidade (só na 1ª combinação da jogada)
+    val support = Array(n) { floatArrayOf(0f, 0f, 0f) }      // valor (em dano) de habilidade de suporte na 1ª combinação
+    val megaFill = FloatArray(n)                             // valor de cada ícone que enche a barra do Mega
+    val megaBonus = FloatArray(n)                            // valor extra de cada combinação do Mega já evoluído
 
     companion object {
         fun from(
@@ -249,6 +255,16 @@ class SpeciesValue(n: Int) {
                 }
                 v.weight[sp] = w
                 val r = e.rates
+                // modelo de dano
+                val base = e.ap * tm
+                v.dmg[sp] = base
+                if (e.isMega) v.megaBonus[sp] = base * (if (e.megaRemoves && breakable > 0) 1.6f else 0.8f)
+                else if (!megaEvolved && mega != null) v.megaFill[sp] = base * (if (mega.megaRemoves && breakable > 0) 0.6f else 0.4f)
+                if (e.func.contains("Dano")) for (k in 0..2) v.skill[sp][k] = 1f + r[k] * (e.mult - 1f).coerceAtLeast(0f)
+                e.removes?.let { tg -> val present = disruptions[tg] ?: 0
+                    if (present > 0) for (k in 0..2) v.support[sp][k] += r[k] * 40f * minOf(present, maxOf(1, e.removeCount)) }
+                if (e.func.startsWith("Atrasar")) for (k in 0..2) v.support[sp][k] += r[k] * 60f
+                if (e.func.startsWith("Mega Boost") && !megaEvolved) for (k in 0..2) v.support[sp][k] += r[k] * 120f
                 if (e.func.contains("Dano")) for (k in 0..2) v.dmgFactor[sp][k] = 1f + r[k] * (e.mult - 1f).coerceAtLeast(0f)
                 // habilidade de remoção vale pelo que tem para remover AGORA (ex.: Cloud Clear com nuvens na tela)
                 val target = e.removes

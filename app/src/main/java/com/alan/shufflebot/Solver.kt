@@ -53,7 +53,7 @@ object Solver {
     fun candidates(
         lab: IntArray, n: Int, failed: Set<Long>, blocked: BooleanArray,
         frozen: BooleanArray?, roles: Array<Role>?, empty: BooleanArray?, value: SpeciesValue?,
-        dkind: IntArray?, explore: BooleanArray?, guessed: BooleanArray?, keep: Int,
+        dkind: IntArray?, explore: BooleanArray?, guessed: BooleanArray?, keep: Int, damage: Boolean = false,
     ): List<Cand> {
         val total = n * n
         val fz = frozen ?: BooleanArray(total)
@@ -75,13 +75,15 @@ object Solver {
                 // soltar numa nuvem: o que está embaixo vem para a casa de origem (palpite, se houver)
                 if (toEmpty) { b[j] = lab[i]; b[i] = if (toCloud && lab[j] >= 0) lab[j] else -5000 - i } else { b[i] = lab[j]; b[j] = lab[i] }
                 val firstWave = BooleanArray(total)
-                var s = simulate(b, f, n, roles, firstWave, value, dkind)
+                var s = if (damage && value != null) simulateDamage(b, f, n, firstWave, value, dkind, j, i)
+                        else simulate(b, f, n, roles, firstWave, value, dkind)
                 if (s <= 0) continue
                 // palpite do que está embaixo de uma nuvem: pode estar errado, então vale um pouco menos
                 val usesGuess = guessed != null && (guessed[i] || (!toEmpty && guessed[j]))
-                if (usesGuess) s -= 6
-                else if (toCloud) s -= 2  // soltar numa nuvem formando trinca com peças visíveis: quase certo
-                else if (toEmpty) s -= 5  // não é certeza que o jogo aceita; prefere trocas normais
+                val unit = if (damage) 8 else 1     // no modelo de dano os números são ~8× maiores
+                if (usesGuess) s -= 6 * unit
+                else if (toCloud) s -= 2 * unit  // soltar numa nuvem formando trinca com peças visíveis: quase certo
+                else if (toEmpty) s -= 5 * unit  // não é certeza que o jogo aceita; prefere trocas normais
                 if (out.size >= keep && s <= worst) continue
                 val cells = (0 until total).filter { firstWave[it] }.toIntArray()
                 val mv = if (toEmpty) Move(i, j, s, true, toCloud, cells)
@@ -104,20 +106,104 @@ object Solver {
     fun bestPlanned(
         lab: IntArray, n: Int, failed: Set<Long>, blocked: BooleanArray,
         frozen: BooleanArray?, roles: Array<Role>?, empty: BooleanArray?, value: SpeciesValue?,
-        dkind: IntArray?, explore: BooleanArray?, guessed: BooleanArray?, width: Int = 10,
+        dkind: IntArray?, explore: BooleanArray?, guessed: BooleanArray?, width: Int = 14,
     ): Move? {
         val total = n * n
-        val sure = candidates(lab, n, failed, blocked, frozen, roles, empty, value, dkind, null, null, width)
-        if (sure.isEmpty()) return best(lab, n, failed, blocked, frozen, roles, empty, value, dkind, explore, guessed)
+        val dm = value != null
+        val sure = candidates(lab, n, failed, blocked, frozen, roles, empty, value, dkind, null, null, width, dm)
+        if (sure.isEmpty()) return candidates(lab, n, failed, blocked, frozen, roles, empty, value, dkind, explore, guessed, 1, dm).firstOrNull()?.move
         var bestMv: Move? = null; var bestS = Int.MIN_VALUE
         for (c in sure) {
             val b2 = c.board
             val bl2 = BooleanArray(total) { b2[it] < 0 || (blocked[it] && b2[it] == lab[it] && !c.frozen[it]) }
-            val s2 = candidates(b2, n, emptySet(), bl2, c.frozen, roles, null, value, dkind, null, null, 1).firstOrNull()?.move?.score ?: 0
-            val tot = c.move.score + s2 / 2
+            val s2 = candidates(b2, n, emptySet(), bl2, c.frozen, roles, null, value, dkind, null, null, 1, dm).firstOrNull()?.move?.score ?: 0
+            // a próxima jogada depende do que cair do topo (desconhecido): vale 45% do que promete
+            val tot = c.move.score + (s2 * 45) / 100
             if (tot > bestS) { bestS = tot; bestMv = c.move.copy(score = tot) }
         }
         return bestMv
+    }
+
+    private fun comboMod(k: Int) = when { k <= 1 -> 1f; k <= 4 -> 1.1f; k <= 9 -> 1.15f; k <= 24 -> 1.2f; else -> 1.3f }
+    private fun sizeMod(len: Int) = when { len <= 3 -> 1f; len == 4 -> 1.5f; len == 5 -> 2f; else -> 3f }
+
+    /**
+     * Fases de JOGADAS: nota = DANO esperado da jogada, pelas regras do jogo.
+     * Cada combinação: ataque × tipo × tamanho (3→1, 4→1,5, 5→2, 6→3) × combo (2ª–4ª 1,1; 5ª–9ª 1,15; 10ª+ 1,2).
+     * A habilidade só conta na PRIMEIRA combinação da jogada (a da peça arrastada) — antes o bot somava a
+     * habilidade em toda combinação e ficava "tentando ativar skill" em vez de jogar para o dano.
+     * Também vale: encher a barra do Mega, combinação do Mega, quebrar gelo e rocha.
+     */
+    private fun simulateDamage(
+        b: IntArray, f: BooleanArray, n: Int, firstWave: BooleanArray, v: SpeciesValue, dkind: IntArray?,
+        trigA: Int, trigB: Int,
+    ): Int {
+        var score = 0f
+        var unknown = -1000
+        var combo = 0
+        val matched = BooleanArray(n * n)
+        fun d(sp: Int) = if (sp >= 0 && sp < v.dmg.size) v.dmg[sp] else 60f
+        for (wave in 0 until MAX_WAVES) {
+            matched.fill(false)
+            // 1) acha todas as combinações desta onda
+            val runs = ArrayList<IntArray>()          // [sp, len, dir, line, k]
+            for (dir in 0..1) for (line in 0 until n) {
+                var k = 0
+                while (k < n) {
+                    val p0 = if (dir == 0) line * n + k else k * n + line
+                    val sp = b[p0]
+                    var len = 1
+                    while (k + len < n) { val p = if (dir == 0) line * n + k + len else (k + len) * n + line; if (b[p] != sp) break; len++ }
+                    if (sp >= 0 && len >= 3) { runs.add(intArrayOf(sp, len, dir, line, k)); for (t in 0 until len) matched[if (dir == 0) line * n + k + t else (k + t) * n + line] = true }
+                    k += len
+                }
+            }
+            if (runs.isEmpty()) break
+            // 2) na primeira onda, a combinação da peça arrastada vem primeiro (é ela que ativa a habilidade)
+            var trig = -1
+            if (wave == 0) {
+                val cell = if (trigA >= 0 && matched[trigA]) trigA else if (trigB >= 0 && matched[trigB]) trigB else -1
+                if (cell >= 0) trig = runs.indexOfFirst { r -> (0 until r[1]).any { t -> (if (r[2] == 0) r[3] * n + r[4] + t else (r[4] + t) * n + r[3]) == cell } }
+                if (trig > 0) { val x = runs[trig]; runs.removeAt(trig); runs.add(0, x); trig = 0 }
+            }
+            var waveScore = 0f
+            for ((ri, r) in runs.withIndex()) {
+                val sp = r[0]; val len = r[1]
+                combo++
+                var dmg = d(sp) * sizeMod(len) * comboMod(combo)
+                val ki = minOf(len, 5) - 3
+                if (wave == 0 && ri == trig && sp < v.skill.size) dmg = dmg * v.skill[sp][ki] + v.support[sp][ki]
+                if (sp < v.megaFill.size) dmg += v.megaFill[sp] * len + v.megaBonus[sp]
+                waveScore += dmg
+            }
+            for (p in matched.indices) if (matched[p]) {
+                if (f[p]) waveScore += if (p / n == 0) 45f else 30f      // quebra gelo (no topo libera a coluna)
+                if (wave == 0) firstWave[p] = true
+                if (dkind != null && wave == 0) {
+                    val r = p / n; val c = p % n
+                    for (q in intArrayOf(if (r > 0) p - n else -1, if (r < n - 1) p + n else -1, if (c > 0) p - 1 else -1, if (c < n - 1) p + 1 else -1)) {
+                        if (q < 0) continue
+                        when (dkind[q]) { 1 -> waveScore += 25f; 3 -> waveScore += 10f }
+                    }
+                }
+            }
+            score += if (wave == 0) waveScore else waveScore * 0.9f   // cascata: um pouco de incerteza
+            for (p in matched.indices) if (matched[p]) { b[p] = Int.MIN_VALUE; f[p] = false }
+            for (c in 0 until n) {
+                var write = n - 1
+                for (r in n - 1 downTo 0) {
+                    val p = r * n + c
+                    if (f[p]) continue
+                    if (b[p] == Int.MIN_VALUE) continue
+                    while (write >= 0 && f[write * n + c]) write--
+                    if (write < 0) break
+                    if (write != r) b[write * n + c] = b[p]
+                    write--
+                }
+                while (write >= 0) { val p = write * n + c; if (!f[p]) b[p] = unknown--; write-- }
+            }
+        }
+        return score.toInt()
     }
 
     /** Simula combinações + quedas + combos. Retorna a nota (0 = não combina nada). */

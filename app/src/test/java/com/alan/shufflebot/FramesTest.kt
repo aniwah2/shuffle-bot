@@ -310,6 +310,28 @@ class FramesTest {
         }
     }
 
+    @Test fun jogadas_modeloDeDano() {
+        Dex.loadFrom(File("src/main/assets/dex.json").readText(), File("src/main/assets/sprites.bin").readBytes())
+        val a = Dex.findByText("Zapdos")!!; val b = Dex.findByText("Vaporeon")!!; val c = Dex.findByText("Pikachu")!!; val d = Dex.findByText("Raichu")!!
+        val opp = Dex.findByText("Blastoise")!!
+        val v = SpeciesValue.from(arrayOf(a, b, c, d), opp, emptyMap(), true)
+        println("[jog] dano por combinação: Zapdos=${v.dmg[0]} Vaporeon=${v.dmg[1]} Pikachu=${v.dmg[2]} Raichu=${v.dmg[3]}  skill Zapdos=${v.skill[0].toList()}")
+        // 0=Zapdos(×2) 1=Vaporeon(×½) 2=Pikachu 3=Raichu.  Opções: trinca de Vaporeon em cima, 4 de Zapdos no meio.
+        val lab = intArrayOf(
+            1, 1, 2, 1, 3, 2,
+            2, 3, 1, 3, 2, 3,
+            0, 0, 3, 0, 0, 2,
+            3, 2, 0, 2, 3, 1,
+            2, 3, 1, 3, 2, 3,
+            3, 2, 3, 1, 3, 2)
+        val t0 = System.nanoTime()
+        val m = Solver.bestPlanned(lab, 6, emptySet(), BooleanArray(36), null, null, null, v, null, null, null)
+        val simple = Solver.best(lab, 6, emptySet(), BooleanArray(36), value = v)
+        println("[jog] planejada: $m (${(System.nanoTime() - t0) / 1000} µs) | antiga: $simple")
+        org.junit.Assert.assertNotNull(m)
+        org.junit.Assert.assertTrue("deve fechar os 4+ Zapdos (linha 2)", m!!.cells.all { it / 6 == 2 } && m.cells.size >= 4)
+    }
+
     @Test fun dano_preferePokemonSuperEfetivo() {
         Dex.loadFrom(File("src/main/assets/dex.json").readText(), File("src/main/assets/sprites.bin").readBytes())
         val vap = Dex.findByText("Vaporeon")!!; val amp = Dex.findByText("Mega Ampharos")!!

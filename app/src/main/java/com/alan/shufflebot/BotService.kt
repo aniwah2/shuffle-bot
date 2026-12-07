@@ -674,8 +674,10 @@ class BotService : AccessibilityService() {
         var noMoveSince = 0L; var lenient = false
         // Teste A/B medido pelos registros: uma batalha usa a regra "física do tabuleiro", a seguinte usa
         // "igual em dois prints". O registro guarda qual foi, e os números decidem qual fica.
-        val ruleTwoPrints = (prefs.abCount % 2 == 1)
-        prefs.abCount = prefs.abCount + 1
+        // Resultado do teste A/B (14 batalhas no celular grande, com captura): "dois prints" fez 3,2 jogadas/s
+        // com 95% de acerto; "física" fez 2,6/s com 92%. Sem captura (Poco F5), "física" foi melhor (2,4 × 1,6).
+        // Fica fixo: com captura rápida → dois prints; sem captura → física.
+        val ruleTwoPrints = CaptureService.instance != null
         /**
          * Algo novo no tabuleiro pode entrar no time? Só se for (a) o Mega de alguém do time, com a forma
          * normal dele fora do tabuleiro (quando evolui, todos os ícones trocam), ou (b) um Pokémon que a Dex
@@ -686,7 +688,9 @@ class BotService : AccessibilityService() {
             if (learner.isDisrupt(look) || Dex.disruptionKind(look) != null) return null
             for (t in knownEntry.filterNotNull().filter { !it.isMega }.distinctBy { it.baseName }) {
                 val m = Dex.megaOf(t) ?: continue
-                if (Dex.distTo(m, look) >= 42f) continue
+                // só UM Pokémon do time vira Mega numa batalha: se já há um Mega no time, outro não entra
+                if (knownEntry.any { it != null && it.isMega && it.baseName != t.baseName }) continue
+                if (Dex.distTo(m, look) >= 38f) continue
                 val baseCells = (0 until view.species.size).count { i ->
                     val sp = view.species[i]
                     sp in 1000 until 2000 && knownEntry.getOrNull(sp - 1000)?.let { e -> !e.isMega && e.baseName == t.baseName } == true
@@ -719,8 +723,10 @@ class BotService : AccessibilityService() {
         var lastInfoOcr = 0L; var recShownFor: String? = null; var infoMiss = 0
         recommendation(null)
         val infoRef = java.util.concurrent.atomic.AtomicReference<String?>(null)
-        var movesLeft = -1; var movesAtDrag = -1
+        var movesLeft = -1; var movesAtDrag = -1; var hudOdd = -1
         var pendingSpec: Pair<Int, Int>? = null
+        var lastUnstable = 0L; var beforeLabels: IntArray? = null
+        var retryKey = -1L; var retryMove: Move? = null
         var settling = false; var stableFrames = 0; var prevSettle: Array<FloatArray>? = null
         var failStreak = 0
         var lostSince = 0L
@@ -799,7 +805,11 @@ class BotService : AccessibilityService() {
                 if (up.contains(":") || up.contains("TIME") || up.contains("LIMIT")) { if (stageMode != 1) { stageMode = 1; status("Fase de TEMPO: modo rápido") } }
                 else if (up.contains("MOVE") || up.contains("LEFT") || (stageMode == 2 && digits.size == 1)) {
                     if (stageMode != 2) { stageMode = 2; status("Fase de JOGADAS: modo estratégico") }
-                    digits.lastOrNull { it in 0..99 }?.let { movesLeft = it }
+                    // o contador só desce, e pouco de cada vez: leitura absurda (ex.: "0" no meio) precisa repetir
+                    digits.lastOrNull { it in 0..99 }?.let { v ->
+                        val plausible = movesLeft < 0 || (v <= movesLeft && v >= movesLeft - 2)
+                        if (plausible || v == hudOdd) { movesLeft = v; hudOdd = -1 } else hudOdd = v
+                    }
                 }
             }
             if (wantGhost) { saveGhost(bmp, g); wantGhost = false }
@@ -1157,22 +1167,30 @@ class BotService : AccessibilityService() {
             if (stageMode == 2 && settling) {
                 val ch = prevSettle?.let { reader.changedCells(it, feats, 18f) } ?: 99
                 prevSettle = feats
-                // Ícones de Mega e o fundo piscam o tempo todo: até 3 casas mudando conta como "parado".
-                // E nunca espera mais de 3 s — antes ficava preso aqui por quase um minuto.
-                stableFrames = if (ch <= 3) stableFrames + 1 else 0
-                if (now - moveDoneAt < 600 || (stableFrames < 2 && now - moveDoneAt < 3000)) { status("⏳ Esperando a cascata terminar…"); continue }
+                // Ícones de Mega e o fundo piscam: até 3 casas mudando conta como "parado".
+                if (ch > 3) lastUnstable = now
+                // Fase de jogadas não tem pressa: espera o tabuleiro ficar parado por 0,45 s (cascata, habilidade
+                // e a vez do inimigo). Os registros mostraram o bot arrastando cedo demais, o jogo recusando,
+                // e a MELHOR jogada sendo descartada por causa disso.
+                if (now - moveDoneAt < 900 || (now - lastUnstable < 450 && now - moveDoneAt < 4000)) { status("⏳ Esperando a cascata terminar…"); continue }
                 settling = false
-                val lm = lastMove; val bm = beforeMove
-                val accepted = (movesLeft in 0 until movesAtDrag) ||
-                    (lm != null && bm != null && reader.changedCells(bm, feats, 30f) >= 3)
-                if (lm != null) blog?.result(lm, accepted, bm, feats)
-                if (accepted) { realMoves++; failed.clear(); cellFails.fill(0) }
+                val lm = lastMove; val bl = beforeLabels
+                // Aceita = o contador de jogadas caiu, ou o tabuleiro lido mudou de verdade (3+ casas com outro
+                // Pokémon). Antes bastava a imagem "tremer" (brilho de gelo/Mega) para contar como aceita.
+                val changedLabels = if (bl == null) 0 else (0 until total).count { i ->
+                    val a0 = bl[i]; val b0 = if (view.isEmpty[i]) -9 else view.species[i]
+                    (a0 in 1000 until 2000 || a0 == -9) && (b0 in 1000 until 2000 || b0 == -9) && a0 != b0 }
+                val accepted = (movesLeft in 0 until movesAtDrag) || changedLabels >= 3
+                if (lm != null) blog?.result(lm, accepted, beforeMove, feats)
+                if (accepted) { realMoves++; failed.clear(); cellFails.fill(0); retryMove = null }
                 else if (lm != null) {
                     val ps = pendingSpec
-                    if (ps != null && ps.first < notIt.size) notIt[ps.first].add(ps.second) else { failed.add(lm.key); cellFails[lm.from]++; cellFails[lm.to]++ }
+                    if (ps != null && ps.first < notIt.size) notIt[ps.first].add(ps.second)
+                    else if (retryKey != lm.key) { retryKey = lm.key; retryMove = lm }      // 1ª recusa: tenta a MESMA jogada de novo
+                    else { failed.add(lm.key); retryMove = null }                           // 2ª recusa: aí sim descarta
                 }
                 pendingSpec = null
-                lastMove = null; beforeMove = null
+                lastMove = null; beforeMove = null; beforeLabels = null
             }
             // Tabuleiro como o bot leu (para o registro): A–H = Pokémon do time, minúscula = congelado,
             // _ vazio, # nuvem, 1 rocha, 2 bloco, 4 metal, ~ em movimento/incerta, ? desconhecido
@@ -1194,6 +1212,12 @@ class BotService : AccessibilityService() {
             else Solver.best(solverSpecies, g.n, failed, blocked, view.frozen, roles, emptyCells, value,
                 if (useDex) dkind else null, exploreCells, guessedCells)
             var mv = bestMove()
+            // jogada recusada uma vez (provavelmente arrastada cedo demais): repete se ainda for possível
+            if (stageMode == 2) retryMove?.let { rm ->
+                retryMove = null
+                if (!blocked[rm.from] && (rm.toEmpty || !blocked[rm.to]) && !failed.contains(rm.key) &&
+                    solverSpecies[rm.from] >= 0) mv = rm
+            }
             // Nenhuma jogada certa: usa as peças ESCONDIDAS. Para cada nuvem, imagina cada Pokémon que pode estar
             // embaixo (menos os já descartados) e procura a jogada que daria combinação. Peso = quão comum é
             // esse Pokémon no tabuleiro. Se o jogo não aceitar, aquele Pokémon é riscado daquela nuvem.
@@ -1265,10 +1289,11 @@ class BotService : AccessibilityService() {
             specMove = null
             blog?.drag(mv, mv.from, mv.to, mv.score, if (isSpec) "aposta" else if (mv.explore) "nuvem" else if (mv.toEmpty) "vazia" else if (lenient) "frouxa" else "normal", boardStr())
             noMoveSince = 0L
-            drag(g.center(mv.from), g.center(mv.to), prefs)
+            drag(g.center(mv.from), g.center(mv.to), prefs, stageMode == 2)
             moveDoneAt = System.currentTimeMillis()
             if (stageMode == 2) {
-                settling = true; stableFrames = 0; prevSettle = null; movesAtDrag = movesLeft
+                settling = true; stableFrames = 0; prevSettle = null; movesAtDrag = movesLeft; lastUnstable = moveDoneAt
+                beforeLabels = IntArray(total) { if (view.isEmpty[it]) -9 else view.species[it] }
                 if (isSpec && specCell < notIt.size) pendingSpec = Pair(specCell, specSp) else pendingSpec = null
                 continue
             }
@@ -1652,10 +1677,10 @@ class BotService : AccessibilityService() {
     @Volatile private var extraHold = 0
     @Volatile private var extraMove = 0
 
-    private fun drag(a: PointF, b: PointF, prefs: Prefs) {
-        // mínimos que o jogo aceitou nos testes; o bot aumenta sozinho se os arrastos não pegarem
-        val hold = (maxOf(maxOf(prefs.holdMs, 30) - 5 * prefs.gestStep, 20) + extraHold).toLong()
-        val move = (maxOf(maxOf(prefs.moveMs, 80) - 10 * prefs.gestStep, 70) + extraMove).toLong()
+    private fun drag(a: PointF, b: PointF, prefs: Prefs, careful: Boolean = false) {
+        // fase de jogadas: arrasto calmo e fixo (não há relógio; o que importa é o jogo aceitar)
+        val hold = if (careful) 60L else (maxOf(maxOf(prefs.holdMs, 30) - 5 * prefs.gestStep, 20) + extraHold).toLong()
+        val move = if (careful) 170L else (maxOf(maxOf(prefs.moveMs, 80) - 10 * prefs.gestStep, 70) + extraMove).toLong()
         gestureBusyUntil = System.currentTimeMillis() + hold * 2 + move + 400
         if (hold <= 0) {
             dispatchSync(GestureDescription.StrokeDescription(line(a, b), 0, move), move)
