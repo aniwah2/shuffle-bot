@@ -79,8 +79,23 @@ class BattleLog(private val build: String, private val device: String, private v
     }
 
     /** O jogo aceitou a jogada? [before]/[after]: o que o bot via antes e depois (guardado só nas recusadas). */
+    private val okIdx = java.util.IdentityHashMap<Any, Int>()
+    var revoked = 0
+
+    /** A jogada tinha sido contada como aceita, mas a peça voltou para o lugar: vira recusada. */
+    @Synchronized fun revoke(mv: Any) {
+        val i = okIdx.remove(mv) ?: return
+        val e = events.optJSONObject(i) ?: return
+        e.put("ok", false).put("voltou", true)
+        val k = kinds.getOrPut(e.optString("kind", "normal")) { IntArray(2) }
+        if (k[0] > 0) k[0]--; k[1]++
+        if (accepted > 0) accepted--; rejected++; revoked++
+        if (lateOk > 0) lateOk--; lateRej++
+    }
+
     @Synchronized fun result(mv: Any, ok: Boolean, before: Array<FloatArray>? = null, after: Array<FloatArray>? = null) {
         val i = idx.remove(mv) ?: return
+        if (ok) okIdx[mv] = i
         val e = events.optJSONObject(i) ?: return
         e.put("ok", ok)
         val k = kinds.getOrPut(e.optString("kind", "normal")) { IntArray(2) }
@@ -131,7 +146,7 @@ class BattleLog(private val build: String, private val device: String, private v
         val pct = if (judged > 0) lateOk * 100 / judged else 0
         val rate = if (play > 0.5f) lateOk / play else 0f
         fun s(k: String) = String.format(Locale.US, "%.0f", mid(k))
-        return "📊 $lateOk aceitas de $judged (${pct}%) • " + String.format(Locale.US, "%.1f", rate) + "/s em ${play.toInt()} s de jogo\n" +
+        return "📊 $lateOk confirmadas de $judged (${pct}%) • " + String.format(Locale.US, "%.1f", rate) + "/s em ${play.toInt()} s de jogo\n" +
             "parado no meio: sem jogada ${s("sem_jogada")}s • animação do jogo ${s("animacao")}s" + (if (mid("cascata") >= 1f) " • cascata ${s("cascata")}s" else "")
     }
 

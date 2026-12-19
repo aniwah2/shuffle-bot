@@ -709,6 +709,7 @@ class BotService : AccessibilityService() {
         class Pend(val mv: Move, val before: Array<FloatArray>, val at: Long, val megaCells: Int,
                    val spec: Boolean, val specCell: Int, val specSp: Int)
         val pending = ArrayList<Pend>()
+        val confirm = ArrayList<Pend>()  // jogadas dadas como aceitas, aguardando a prova de que não voltaram
         var lastMove: Move? = null
         var moveDoneAt = 0L              // quando o último arrasto terminou
         val recent = ArrayDeque<Boolean>()   // últimas jogadas: pegou ou não no jogo
@@ -1005,6 +1006,27 @@ class BotService : AccessibilityService() {
             // 4) as jogadas feitas pegaram? O bot NÃO fica esperando: continua jogando em outras partes do
             //    tabuleiro e confere cada jogada quando o print mostrar a reação (até ~0,45 s).
             val busy = BooleanArray(total)
+            // PROVA DE ACERTO: "a tela mudou onde arrastei" não basta — a peça levantada e a peça voltando
+            // (jogada recusada pelo jogo) também mudam a tela. 0,3 s depois do arrasto, se a peça de origem,
+            // a de destino e o resto da combinação estão iguais a antes, a jogada NÃO pegou: sai do placar
+            // como aceita, entra como recusada e não é repetida.
+            run {
+                val it = confirm.iterator()
+                while (it.hasNext()) {
+                    val pd = it.next(); val lm = pd.mv; val bm = pd.before
+                    if (now - pd.at < 300) continue
+                    it.remove()
+                    val area = HashSet<Int>(lm.cells.toList()); area.add(lm.from); area.add(lm.to)
+                    fun same(i: Int) = i < total && reader.dist(bm[i], feats[i]) < knownThr
+                    val back = same(lm.from) && same(lm.to) && area.count { i: Int -> same(i) } >= area.size - 1
+                    if (back) {
+                        if (realMoves > 0) realMoves--
+                        failed.add(lm.key)
+                        blog?.revoke(lm)
+                        if (recent.isNotEmpty()) { recent.removeLast(); recent.addLast(false) }
+                    }
+                }
+            }
             run {
                 val it = pending.iterator()
                 while (it.hasNext()) {
@@ -1035,6 +1057,7 @@ class BotService : AccessibilityService() {
                         rejStreak = 0
                         if (CaptureService.instance != null) { capVerified = null; verifyCapture(); prev = null }
                     }
+                    if (moved && !lm.explore && !lm.toEmpty && !pd.spec) confirm.add(pd)
                     if (moved) { firstAccepted = true; realMoves++; megaCount += pd.megaCells; failed.clear(); cellFails.fill(0) }
                     else {
                         // abertura da batalha: o jogo ainda não aceita toque — não conta como jogada ruim
