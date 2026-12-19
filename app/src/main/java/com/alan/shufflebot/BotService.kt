@@ -671,6 +671,7 @@ class BotService : AccessibilityService() {
         fun isKnown(f: FloatArray) = learner.isKnown(f)
         var groupsNow = IntArray(0)              // grupo (Pokémon) de cada aparência conhecida
         var firstAccepted = false                // o jogo já aceitou alguma jogada nesta batalha?
+        var battleSince = 0L; var rejStreak = 0
         var noMoveSince = 0L; var lenient = false
         // Teste A/B medido pelos registros: uma batalha usa a regra "física do tabuleiro", a seguinte usa
         // "igual em dois prints". O registro guarda qual foi, e os números decidem qual fica.
@@ -855,6 +856,7 @@ class BotService : AccessibilityService() {
                 }
                 for (l in learned) knownEntry.add(if (useDex) Dex.identify(l) else null)
                 if (known.isNotEmpty() && !isSystemPkg(foregroundPkg)) foregroundPkg?.let { if (prefs.gamePkg != it) prefs.gamePkg = it }
+                if (known.isNotEmpty() && battleSince == 0L) battleSince = System.currentTimeMillis()
                 if (known.isNotEmpty() && blog == null) blog = BattleLog(appVersion(), android.os.Build.MODEL ?: "?", bmp.width, bmp.height).also {
                     it.holdMs = maxOf(maxOf(prefs.holdMs, 30) - 5 * prefs.gestStep, 20); it.moveMs = maxOf(maxOf(prefs.moveMs, 80) - 10 * prefs.gestStep, 70)
                     it.team = knownEntry.mapNotNull { e -> e?.name }; it.fastCapture = CaptureService.instance != null; it.capNote = capNote; it.rule = if (ruleTwoPrints) "2prints" else "fisica"
@@ -1028,10 +1030,17 @@ class BotService : AccessibilityService() {
                     }
                     else if (lm.toEmpty) { if (moved) emptyOk++ else emptyFails++; if (emptyFails >= 3 && emptyOk == 0) emptyMovesOff = true }
                     if (pd.spec && !moved && pd.specCell < notIt.size) notIt[pd.specCell].add(pd.specSp)   // não era esse: risca
+                    if (moved) rejStreak = 0 else if (++rejStreak >= 4) {
+                        // 4 recusas seguidas: confere de novo se a captura rápida mostra a tela de verdade
+                        rejStreak = 0
+                        if (CaptureService.instance != null) { capVerified = null; verifyCapture(); prev = null }
+                    }
                     if (moved) { firstAccepted = true; realMoves++; megaCount += pd.megaCells; failed.clear(); cellFails.fill(0) }
                     else {
                         // abertura da batalha: o jogo ainda não aceita toque — não conta como jogada ruim
-                        if (!pd.spec && firstAccepted) failed.add(lm.key)
+                        // (só nos 2,5 s iniciais; depois disso recusa é recusa — antes, sem nenhuma jogada
+                        //  aceita, o bot repetia a mesma jogada errada para sempre)
+                        if (!pd.spec && (firstAccepted || now - battleSince > 2500)) failed.add(lm.key)
                         // vários arrastos CERTOS seguidos sem pegar: o arrasto está curto demais
                         // (o ajuste automático do arrasto foi removido: deixava o bot cada vez mais lento;
                         //  o arrasto é sempre o dos ajustes — mude "Segurar"/"Arrasto" se o jogo não aceitar)
@@ -1315,7 +1324,7 @@ class BotService : AccessibilityService() {
 
             // Mais jogadas no MESMO print: o print do Android demora ~0,33 s; enquanto o próximo não vem,
             // joga em outras partes do tabuleiro que não têm nada a ver com as jogadas já feitas.
-            if (stageMode != 2 && firstAccepted && !mv.explore && !mv.toEmpty && !isSpec) {
+            if (stageMode != 2 && (firstAccepted || System.currentTimeMillis() - battleSince > 2500) && !mv.explore && !mv.toEmpty && !isSpec) {
                 var extraMoves = 0
                 var lastMv: Move = mv
                 while (extraMoves < 2 && running && System.currentTimeMillis() >= userPauseUntil) {
@@ -1542,7 +1551,16 @@ class BotService : AccessibilityService() {
     private fun grabFrame(): ArrayImg? {
         CaptureService.instance?.let { cap ->
             val f = cap.grab()
-            if (f != null) return f
+            // Captura CONGELADA: o bot arrastou uma peça (a tela com certeza mudou) e mesmo assim não chegou
+            // nenhum quadro novo em 1,2 s. A captura morreu (ex.: outro app começou a gravar a tela) e estava
+            // devolvendo para sempre a mesma imagem velha — o bot jogava "de memória" num tabuleiro que não
+            // existia mais. Desliga e segue com prints.
+            val now = System.currentTimeMillis()
+            if (lastDragAt > cap.lastFrameAt + 250 && now - lastDragAt > 1200) {
+                capNote = "captura congelada"; capVerified = null
+                runCatching { cap.stopCapture() }
+                status("⚠ Captura rápida travou — usando prints")
+            } else if (f != null) return f
         }
         val bmp = screenshot() ?: return null
         val px = IntArray(bmp.width * bmp.height)
@@ -1552,6 +1570,7 @@ class BotService : AccessibilityService() {
         return img
     }
 
+    @Volatile private var lastDragAt = 0L
     @Volatile private var captureDenied = false      // você recusou a permissão
     @Volatile private var captureRejections = 0      // vezes que a conferência reprovou a captura nesta sessão
 
@@ -1694,6 +1713,7 @@ class BotService : AccessibilityService() {
         // fase de jogadas: arrasto calmo e fixo (não há relógio; o que importa é o jogo aceitar)
         val hold = if (careful) 60L else (maxOf(maxOf(prefs.holdMs, 30) - 5 * prefs.gestStep, 20) + extraHold).toLong()
         val move = if (careful) 170L else (maxOf(maxOf(prefs.moveMs, 80) - 10 * prefs.gestStep, 70) + extraMove).toLong()
+        lastDragAt = System.currentTimeMillis() + hold + move
         gestureBusyUntil = System.currentTimeMillis() + hold * 2 + move + 400
         if (hold <= 0) {
             dispatchSync(GestureDescription.StrokeDescription(line(a, b), 0, move), move)

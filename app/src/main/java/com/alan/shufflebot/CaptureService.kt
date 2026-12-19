@@ -91,10 +91,14 @@ class CaptureService : Service() {
      * Quadro mais recente da tela, em coordenadas de tela. Se a tela não mudou desde o último,
      * devolve o mesmo quadro (o Android só gera quadro novo quando algo muda).
      */
+    /** Quando chegou o último quadro NOVO da tela. Se a captura morrer, isto para de andar. */
+    @Volatile var lastFrameAt = System.currentTimeMillis()
+
     fun grab(): ArrayImg? {
         val r = reader ?: return null
         synchronized(lock) {
             val image = try { r.acquireLatestImage() } catch (e: Exception) { null } ?: return cache
+            lastFrameAt = System.currentTimeMillis()
             try {
                 val plane = image.planes[0]
                 val w = image.width; val h = image.height
