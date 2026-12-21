@@ -895,8 +895,11 @@ class BotService : AccessibilityService() {
                     }
                     opponentRef.get()?.let { opp -> if (recShownFor != opp.name + ":0") { recShownFor = opp.name + ":0"; recommendation(Dex.recommend(opp, emptyList())) } }
                     // esperando há um tempo com captura rápida: confere de novo se a imagem dela está certa
-                    if (CaptureService.instance != null && now - lastCapCheck > 4000) {
-                        lastCapCheck = now; verifyCapture(); prev = null; continue
+                    // (de verdade: antes esta conferência não fazia NADA — a captura já aprovada uma vez era dada
+                    //  como boa para sempre. Ao gravar a tela a captura congelava numa imagem velha e o bot
+                    //  ficava "Aguardando a batalha… tipos demais" com a batalha rolando.)
+                    if (CaptureService.instance != null && now - lastCapCheck > 1500) {
+                        lastCapCheck = now; capVerified = null; verifyCapture(); prev = null; continue
                     }
                     // parece tabuleiro mas não dá pra ler direito: a grade pode estar imprecisa → ajusta (só aceita se melhorar)
                     // Só vale tentar se a tela PARECE um tabuleiro de verdade: a Dex reconhece pelo menos 4 casas
@@ -1579,6 +1582,18 @@ class BotService : AccessibilityService() {
             // devolvendo para sempre a mesma imagem velha — o bot jogava "de memória" num tabuleiro que não
             // existia mais. Desliga e segue com prints.
             val now = System.currentTimeMillis()
+            // Sem quadro novo há 1,5 s (em batalha o relógio muda todo segundo, então isso não acontece com a
+            // captura viva): compara com um print de verdade; diferente 2 vezes seguidas → captura morta.
+            if (now - cap.lastFrameAt > 1500 && now - lastStaleCheck > 1500 && f != null) {
+                lastStaleCheck = now
+                if (verifyOnce(cap) != null) staleBad++ else staleBad = 0
+                if (staleBad >= 2) {
+                    staleBad = 0; capNote = "captura congelada"; capVerified = null
+                    runCatching { cap.stopCapture() }
+                    status("⚠ Captura rápida travou — usando prints")
+                    return grabFrame()
+                }
+            }
             if (lastDragAt > cap.lastFrameAt + 250 && now - lastDragAt > 1200) {
                 capNote = "captura congelada"; capVerified = null
                 runCatching { cap.stopCapture() }
@@ -1594,6 +1609,7 @@ class BotService : AccessibilityService() {
     }
 
     @Volatile private var lastDragAt = 0L
+    private var lastStaleCheck = 0L; private var staleBad = 0
     @Volatile private var captureDenied = false      // você recusou a permissão
     @Volatile private var captureRejections = 0      // vezes que a conferência reprovou a captura nesta sessão
 
