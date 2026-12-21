@@ -715,6 +715,21 @@ class BotService : AccessibilityService() {
         val recent = ArrayDeque<Boolean>()   // últimas jogadas: pegou ou não no jogo
         var beforeMove: Array<FloatArray>? = null
         val failed = HashSet<Long>()
+        // CASTIGO: jogada que o jogo recusou fica proibida por um tempo que cresce a cada recusa (1,5 s, 5 s,
+        // 12 s). Antes, qualquer jogada aceita (ou um "Sem jogada") limpava a lista de recusadas e o bot
+        // voltava na MESMA jogada errada sem parar.
+        val banUntil = HashMap<Long, Long>(); val rejCount = HashMap<Long, Int>()
+        fun punish(key: Long) {
+            val c = (rejCount[key] ?: 0) + 1; rejCount[key] = c
+            banUntil[key] = System.currentTimeMillis() + (if (c == 1) 1500L else if (c == 2) 5000L else 12000L)
+            failed.add(key)
+        }
+        fun clearFailed() {
+            failed.clear()
+            val t = System.currentTimeMillis()
+            banUntil.entries.removeAll { it.value < t }
+            failed.addAll(banUntil.keys)
+        }
         val cellFails = IntArray(total)
         var moves = 0                    // arrastos feitos
         var realMoves = 0                // jogadas que o jogo aceitou
@@ -1017,14 +1032,22 @@ class BotService : AccessibilityService() {
                 val it = confirm.iterator()
                 while (it.hasNext()) {
                     val pd = it.next(); val lm = pd.mv; val bm = pd.before
-                    if (now - pd.at < 300) continue
+                    if (now - pd.at < 300) {
+                        // até a prova sair, ninguém mexe nessas casas: repetir o arrasto em cima deixava a peça
+                        // sempre "levantada" e a prova nunca via que ela tinha voltado (acerto falso)
+                        busy[lm.from] = true; if (lm.to < total) busy[lm.to] = true
+                        for (i in lm.cells) if (i < total) busy[i] = true
+                        continue
+                    }
                     it.remove()
                     val area = HashSet<Int>(lm.cells.toList()); area.add(lm.from); area.add(lm.to)
                     fun same(i: Int) = i < total && reader.dist(bm[i], feats[i]) < knownThr
                     val back = same(lm.from) && same(lm.to) && area.count { i: Int -> same(i) } >= area.size - 1
                     if (back) {
                         if (realMoves > 0) realMoves--
-                        failed.add(lm.key)
+                        punish(lm.key)
+                        if (pd.spec && pd.specCell < notIt.size) notIt[pd.specCell].add(pd.specSp)
+                        if (lm.explore) { if (lm.from in hidden.indices) hidden[lm.from] = -1; if (lm.to in hidden.indices) hidden[lm.to] = -1 }
                         blog?.revoke(lm)
                         if (recent.isNotEmpty()) { recent.removeLast(); recent.addLast(false) }
                     }
@@ -1060,13 +1083,13 @@ class BotService : AccessibilityService() {
                         rejStreak = 0
                         if (CaptureService.instance != null) { capVerified = null; verifyCapture(); prev = null }
                     }
-                    if (moved && !lm.explore && !lm.toEmpty && !pd.spec) confirm.add(pd)
-                    if (moved) { firstAccepted = true; realMoves++; megaCount += pd.megaCells; failed.clear(); cellFails.fill(0) }
+                    if (moved && !lm.toEmpty) confirm.add(pd)
+                    if (moved) { firstAccepted = true; realMoves++; megaCount += pd.megaCells; clearFailed(); cellFails.fill(0) }
                     else {
                         // abertura da batalha: o jogo ainda não aceita toque — não conta como jogada ruim
                         // (só nos 2,5 s iniciais; depois disso recusa é recusa — antes, sem nenhuma jogada
                         //  aceita, o bot repetia a mesma jogada errada para sempre)
-                        if (!pd.spec && (firstAccepted || now - battleSince > 2500)) failed.add(lm.key)
+                        if (!pd.spec && (firstAccepted || now - battleSince > 2500)) punish(lm.key)
                         // vários arrastos CERTOS seguidos sem pegar: o arrasto está curto demais
                         // (o ajuste automático do arrasto foi removido: deixava o bot cada vez mais lento;
                         //  o arrasto é sempre o dos ajustes — mude "Segurar"/"Arrasto" se o jogo não aceitar)
@@ -1221,7 +1244,7 @@ class BotService : AccessibilityService() {
                     (a0 in 1000 until 2000 || a0 == -9) && (b0 in 1000 until 2000 || b0 == -9) && a0 != b0 }
                 val accepted = (movesLeft in 0 until movesAtDrag) || changedLabels >= 3
                 if (lm != null) blog?.result(lm, accepted, beforeMove, feats)
-                if (accepted) { realMoves++; failed.clear(); cellFails.fill(0); retryMove = null }
+                if (accepted) { realMoves++; clearFailed(); cellFails.fill(0); retryMove = null }
                 else if (lm != null) {
                     val ps = pendingSpec
                     if (ps != null && ps.first < notIt.size) notIt[ps.first].add(ps.second)
@@ -1311,7 +1334,7 @@ class BotService : AccessibilityService() {
                     android.util.Base64.encodeToString(bos.toByteArray(), android.util.Base64.NO_WRAP)
                 }.getOrNull() }
                 status("Sem jogada ($types tipos)")
-                failed.clear(); cellFails.fill(0)
+                clearFailed(); cellFails.fill(0)
                 continue
             }
             if (!running || System.currentTimeMillis() < userPauseUntil) continue
