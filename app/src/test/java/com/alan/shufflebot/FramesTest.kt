@@ -494,4 +494,19 @@ class FramesTest {
         describe("ex4", load("ex4.png"), g, BattleLearner(BoardReader()))
         describe("blocos", load("blocos.png"), g, BattleLearner(BoardReader()))
     }
+
+    @Test fun genesect_metalENuvem() {
+        Dex.loadFrom(File("src/main/assets/dex.json").readText(), File("src/main/assets/sprites.bin").readBytes())
+        val l = BattleLearner(BoardReader())
+        for (n in listOf("v41_14", "v41_19", "v41_27", "v41_51")) {
+            val img = load("$n.png"); val g = BoardGeom.guess(img.width, img.height)
+            println("GEN geom ${g.left} ${g.top} ${g.size}")
+            describe("GEN $n", img, g, null)
+            val r = BoardReader(); val f = r.features(img, g)!!
+            val sb = StringBuilder()
+            for (i in 0 until 36) { val e = Dex.identify(f[i]); sb.append((e?.name ?: "-").take(9).padEnd(10)); if (i % 6 == 5) sb.append("\n") }
+            println("GEN ident:\n$sb")
+            println("GEN [batalha] $n: ${dexLearn("$n.png")}")
+        }
+    }
 }
