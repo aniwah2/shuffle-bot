@@ -217,6 +217,19 @@ object Dex {
      * "Mega Charizard X"/"Mega Charizard Y" — a busca por "Mega Charizard" não achava nenhuma e o bot
      * nunca reconhecia o Mega deles depois da evolução.
      */
+    /**
+     * Essa casa é o Mega de [base]? Devolve a forma (X ou Y) que mais parece, ou null.
+     * Bloco de metal é cinza-escuro e chegava a "parecer" o Mega Charizard X (preto): se a casa parece
+     * mais uma disrupção conhecida do que o Mega, não é Mega.
+     */
+    fun megaMatch(base: DexEntry, look: FloatArray, limit: Float = 38f): DexEntry? {
+        val m = megasOf(base).minByOrNull { distTo(it, look) } ?: return null
+        val d = distTo(m, look)
+        if (d >= limit || looksLikeCloud(look)) return null
+        val dd = disruptionDists(look).values.minOrNull() ?: Float.MAX_VALUE
+        return if (dd <= d) null else m
+    }
+
     fun megasOf(e: DexEntry): List<DexEntry> {
         if (!ready || e.isMega) return emptyList()
         val b = e.name.substringBefore(" (").trim()

@@ -522,12 +522,13 @@ class FramesTest {
             val r = BoardReader(); val f = r.features(img, g)!!
             val sb = StringBuilder(); var hits = 0
             for (i in 0 until 36) {
-                val m = megas.minByOrNull { Dex.distTo(it, f[i]) }!!; val d = Dex.distTo(m, f[i])
+                val m = Dex.megaMatch(base, f[i])
                 val e = Dex.identify(f[i])
-                if (d < 38f) hits++
-                sb.append(((if (d < 38f) "M" + m.name.takeLast(1) else (e?.name ?: "-").take(5)) + ":" + d.toInt()).padEnd(10)); if (i % 6 == 5) sb.append("\n")
+                if (m != null) hits++
+                sb.append((if (m != null) "M" + m.name.takeLast(1) else (e?.name ?: "-").take(5)).padEnd(7)); if (i % 6 == 5) sb.append("\n")
             }
             println("MEGA $n acertos=$hits\n$sb")
+            if (n == "v42_60") check(hits == 4) { "v42_60 tem exatamente 4 Mega Charizard Y; achou $hits" }
         }
     }
 }

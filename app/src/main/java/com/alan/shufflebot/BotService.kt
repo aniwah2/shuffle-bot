@@ -691,8 +691,7 @@ class BotService : AccessibilityService() {
                 // só UM Pokémon do time vira Mega numa batalha: se já há um Mega no time, outro não entra
                 if (knownEntry.any { it != null && it.isMega && it.baseName != t.baseName }) continue
                 // Charizard e Mewtwo têm dois Megas (X e Y): fica com o que mais parece
-                val m = Dex.megasOf(t).minByOrNull { Dex.distTo(it, look) } ?: continue
-                if (Dex.distTo(m, look) >= 38f) continue
+                val m = Dex.megaMatch(t, look) ?: continue
                 val baseCells = (0 until view.species.size).count { i ->
                     val sp = view.species[i]
                     sp in 1000 until 2000 && knownEntry.getOrNull(sp - 1000)?.let { e -> !e.isMega && e.baseName == t.baseName } == true
