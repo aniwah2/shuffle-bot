@@ -509,4 +509,25 @@ class FramesTest {
             println("GEN [batalha] $n: ${dexLearn("$n.png")}")
         }
     }
+
+    @Test fun megaCharizardY_depoisDeEvoluir() {
+        Dex.loadFrom(File("src/main/assets/dex.json").readText(), File("src/main/assets/sprites.bin").readBytes())
+        val base = Dex.findByText("Charizard")!!
+        val megas = Dex.megasOf(base)
+        println("MEGA base=${base.name} megas=${megas.map { it.name }}")
+        check(megas.size == 2) { "Charizard tem de ter 2 Megas (X e Y)" }
+        check(megas.all { it.baseName == "Charizard" })
+        for (n in listOf("v42_50", "v42_56", "v42_60")) {
+            val img = load("$n.png"); val g = BoardGeom.guess(img.width, img.height)
+            val r = BoardReader(); val f = r.features(img, g)!!
+            val sb = StringBuilder(); var hits = 0
+            for (i in 0 until 36) {
+                val m = megas.minByOrNull { Dex.distTo(it, f[i]) }!!; val d = Dex.distTo(m, f[i])
+                val e = Dex.identify(f[i])
+                if (d < 38f) hits++
+                sb.append(((if (d < 38f) "M" + m.name.takeLast(1) else (e?.name ?: "-").take(5)) + ":" + d.toInt()).padEnd(10)); if (i % 6 == 5) sb.append("\n")
+            }
+            println("MEGA $n acertos=$hits\n$sb")
+        }
+    }
 }

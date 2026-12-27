@@ -21,7 +21,11 @@ class DexEntry(
     val index: Int = -1,              // posição na folha de ícones (sprites48.webp, 34 por linha, 48 px)
 ) {
     val isMega: Boolean get() = name.startsWith("Mega ") || name.startsWith("Primal ")
-    val baseName: String get() = name.substringBefore(" (").removePrefix("Mega ").removePrefix("Primal ").trim()
+    val baseName: String get() {
+        val b = name.substringBefore(" (").removePrefix("Mega ").removePrefix("Primal ").trim()
+        // "Mega Charizard X/Y" e "Mega Mewtwo X/Y": a base é "Charizard"/"Mewtwo"
+        return if (isMega && (b.endsWith(" X") || b.endsWith(" Y"))) b.dropLast(2).trim() else b
+    }
 }
 
 /**
@@ -153,9 +157,10 @@ object Dex {
     fun identifyInBattle(look: FloatArray, team: Collection<DexEntry>): DexEntry? {
         var best: DexEntry? = null; var bd = 42f
         for (t in team) {
-            val m = (if (t.isMega) t else megaOf(t)) ?: continue
-            val d = distTo(m, look)
-            if (d < bd) { bd = d; best = m }
+            for (m in (if (t.isMega) listOf(t) else megasOf(t))) {
+                val d = distTo(m, look)
+                if (d < bd) { bd = d; best = m }
+            }
         }
         return best ?: identify(look)
     }
@@ -205,7 +210,19 @@ object Dex {
     }
 
     /** Existe forma Mega desse Pokémon? (para saber quem é o Mega do time) */
-    fun megaOf(e: DexEntry): DexEntry? = if (!ready || e.isMega) null else byName[norm("Mega " + e.name)]
+    fun megaOf(e: DexEntry): DexEntry? = megasOf(e).firstOrNull()
+
+    /**
+     * TODAS as formas Mega possíveis. Charizard e Mewtwo têm duas (X e Y) e na Dex elas se chamam
+     * "Mega Charizard X"/"Mega Charizard Y" — a busca por "Mega Charizard" não achava nenhuma e o bot
+     * nunca reconhecia o Mega deles depois da evolução.
+     */
+    fun megasOf(e: DexEntry): List<DexEntry> {
+        if (!ready || e.isMega) return emptyList()
+        val b = e.name.substringBefore(" (").trim()
+        val suf = e.name.substring(b.length.coerceAtMost(e.name.length)).trim().let { if (it.isEmpty()) "" else " $it" }
+        return listOf("Mega " + e.name, "Mega $b X$suf", "Mega $b Y$suf").mapNotNull { byName[norm(it)] }.distinct()
+    }
 
     /** Multiplicador de tipo: ataque do tipo [att] contra inimigo do tipo [def]. */
     fun typeMult(att: String, def: String): Float = when {

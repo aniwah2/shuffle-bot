@@ -688,9 +688,10 @@ class BotService : AccessibilityService() {
         fun admit(look: FloatArray, view: BoardView): DexEntry? {
             if (learner.isDisrupt(look) || Dex.disruptionKind(look) != null) return null
             for (t in knownEntry.filterNotNull().filter { !it.isMega }.distinctBy { it.baseName }) {
-                val m = Dex.megaOf(t) ?: continue
                 // só UM Pokémon do time vira Mega numa batalha: se já há um Mega no time, outro não entra
                 if (knownEntry.any { it != null && it.isMega && it.baseName != t.baseName }) continue
+                // Charizard e Mewtwo têm dois Megas (X e Y): fica com o que mais parece
+                val m = Dex.megasOf(t).minByOrNull { Dex.distTo(it, look) } ?: continue
                 if (Dex.distTo(m, look) >= 38f) continue
                 val baseCells = (0 until view.species.size).count { i ->
                     val sp = view.species[i]
